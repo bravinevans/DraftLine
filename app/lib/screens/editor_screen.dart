@@ -225,14 +225,12 @@ class _EditorScreenState extends State<EditorScreen> {
   void _onBlockChanged(int index, String value) {
     final block = _blocks[index];
 
-    // 1. Final Draft Auto-Format on Enter (\n)
     if (value.contains('\n')) {
       final cleaned = value.replaceAll('\n', '');
       _controllers[block.id]?.text = cleaned;
       _controllers[block.id]?.selection =
           TextSelection.collapsed(offset: cleaned.length);
 
-      // Pressing Enter on an empty Character or Dialogue block exits back to Action
       if (cleaned.trim().isEmpty &&
           (block.type == BlockType.character ||
               block.type == BlockType.dialogue ||
@@ -249,7 +247,6 @@ class _EditorScreenState extends State<EditorScreen> {
       return;
     }
 
-    // 2. Smart Fountain/Final Draft prefix auto-detection on Action lines
     if (block.type == BlockType.action) {
       final upperTrim = value.trimLeft().toUpperCase();
       if (upperTrim.startsWith('INT. ') ||
@@ -299,8 +296,6 @@ class _EditorScreenState extends State<EditorScreen> {
     _scheduleSave();
   }
 
-  /// Final Draft standard progression:
-  /// Scene -> Action -> Action | Character -> Dialogue -> Character | Parenthetical -> Dialogue | Transition -> Scene
   BlockType _nextSmartType(BlockType current) {
     return switch (current) {
       BlockType.sceneHeading => BlockType.action,
@@ -341,21 +336,6 @@ class _EditorScreenState extends State<EditorScreen> {
     setState(() {
       _updateBlockAt(idx, type: newType);
     });
-  }
-
-  void _cycleFocusedBlockType() {
-    final active = _activeBlock;
-    if (active == null) return;
-    const order = [
-      BlockType.sceneHeading,
-      BlockType.action,
-      BlockType.character,
-      BlockType.dialogue,
-      BlockType.parenthetical,
-      BlockType.transition,
-    ];
-    final next = order[(order.indexOf(active.type) + 1) % order.length];
-    _setFocusedBlockType(next);
   }
 
   void _deleteBlock(int index) {
@@ -480,7 +460,6 @@ class _EditorScreenState extends State<EditorScreen> {
     if (active == null) return;
     final activeIdx = _blocks.indexOf(active);
 
-    // Find enclosing scene heading block ID
     String? sceneBlockId;
     for (var i = activeIdx; i >= 0; i--) {
       if (_blocks[i].type == BlockType.sceneHeading) {
@@ -641,20 +620,8 @@ class _EditorScreenState extends State<EditorScreen> {
     };
   }
 
-  String _elementBadgeName(BlockType? type) {
-    if (type == null) return 'ACTION';
-    return switch (type) {
-      BlockType.sceneHeading => 'SCENE',
-      BlockType.action => 'ACTION',
-      BlockType.character => 'CHARACTER',
-      BlockType.parenthetical => 'PAREN',
-      BlockType.dialogue => 'DIALOGUE',
-      BlockType.transition => 'TRANSITION',
-    };
-  }
-
   void _jumpToBlock(int index) {
-    Navigator.pop(context); // Close Scene Navigator drawer
+    Navigator.pop(context);
     final target = _blocks[index];
     _focusedIdNotifier.value = target.id;
     _focusNodes[target.id]?.requestFocus();
@@ -728,44 +695,13 @@ class _EditorScreenState extends State<EditorScreen> {
         backgroundColor: cs.surface,
         elevation: 0,
         titleSpacing: 0,
-        title: ValueListenableBuilder<String?>(
-          valueListenable: _focusedIdNotifier,
-          builder: (context, focusedId, _) {
-            final active = _activeBlock;
-            return ValueListenableBuilder<String>(
-              valueListenable: _pageStatsNotifier,
-              builder: (context, stats, _) {
-                return ValueListenableBuilder<bool>(
-                  valueListenable: _savingNotifier,
-                  builder: (context, isSaving, _) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          _script.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: 'CourierPrime',
-                            fontSize: 14.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          '$stats • ${_elementBadgeName(active?.type)} • ${isSaving ? 'Saving' : 'Saved'}',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w600,
-                            color: cs.onSurface.withValues(alpha: 0.62),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              },
-            );
-          },
+        title: const Text(
+          'DraftLine',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.3,
+          ),
         ),
         actions: [
           IconButton(
@@ -855,57 +791,120 @@ class _EditorScreenState extends State<EditorScreen> {
       body: Column(
         children: [
           Divider(height: 1, color: cs.outline),
+          // Tier 2 Studio Subheader: Script Title + Live Page Count & Save Indicator
+          Container(
+            width: double.infinity,
+            color: cs.surface,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: ValueListenableBuilder<String>(
+              valueListenable: _pageStatsNotifier,
+              builder: (context, stats, _) {
+                return ValueListenableBuilder<bool>(
+                  valueListenable: _savingNotifier,
+                  builder: (context, isSaving, _) {
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _script.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontFamily: 'CourierPrime',
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              Text(
+                                '$stats • ${isSaving ? 'Saving...' : 'Saved offline'}',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: cs.onSurface.withValues(alpha: 0.6),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Scene Navigator',
+                          icon: const Icon(Icons.bookmark_border, size: 20),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          Divider(height: 1, color: cs.outline),
+          // Floating Tactile Paper Sheet Card on Studio Desk
           Expanded(
             child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 8),
+              margin: const EdgeInsets.fromLTRB(12, 12, 12, 12),
               decoration: BoxDecoration(
                 color: cs.surface,
-                border: Border.symmetric(
-                  vertical: BorderSide(color: cs.outline),
-                ),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: cs.outline),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
               ),
-              child: ValueListenableBuilder<String?>(
-                valueListenable: _focusedIdNotifier,
-                builder: (context, focusedId, _) {
-                  return ListView.builder(
-                    controller: _scrollController,
-                    padding: const EdgeInsets.fromLTRB(16, 18, 10, 48),
-                    itemCount: _blocks.length + 1,
-                    itemBuilder: (context, index) {
-                      if (index == _blocks.length) {
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 20),
-                          child: OutlinedButton.icon(
-                            onPressed: () => _insertSmartNextBlock(_blocks.length - 1),
-                            icon: const Icon(Icons.add, size: 17),
-                            label: const Text(
-                              'New Line / Next Element',
-                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: ValueListenableBuilder<String?>(
+                  valueListenable: _focusedIdNotifier,
+                  builder: (context, focusedId, _) {
+                    return ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.fromLTRB(16, 20, 10, 48),
+                      itemCount: _blocks.length + 1,
+                      itemBuilder: (context, index) {
+                        if (index == _blocks.length) {
+                          return Padding(
+                            padding: const EdgeInsets.only(top: 20),
+                            child: OutlinedButton.icon(
+                              onPressed: () => _insertSmartNextBlock(_blocks.length - 1),
+                              icon: const Icon(Icons.add, size: 17),
+                              label: const Text(
+                                'New Line / Next Element',
+                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
                             ),
-                          ),
-                        );
-                      }
+                          );
+                        }
 
-                      final block = _blocks[index];
-                      return _ScreenplayBlockRow(
-                        key: ValueKey(block.id),
-                        block: block,
-                        controller: _controllers[block.id]!,
-                        focusNode: _focusNodes[block.id]!,
-                        isFocused: block.id == focusedId,
-                        enforceUppercase: _requiresUppercase(block.type),
-                        revisionColor: _revisionIndicatorColor(
-                          block.revision,
-                          cs.primary,
-                        ),
-                        onChanged: (val) => _onBlockChanged(index, val),
-                        onDelete: _blocks.length > 1
-                            ? () => _deleteBlock(index)
-                            : null,
-                      );
-                    },
-                  );
-                },
+                        final block = _blocks[index];
+                        return _ScreenplayBlockRow(
+                          key: ValueKey(block.id),
+                          block: block,
+                          controller: _controllers[block.id]!,
+                          focusNode: _focusNodes[block.id]!,
+                          isFocused: block.id == focusedId,
+                          enforceUppercase: _requiresUppercase(block.type),
+                          revisionColor: _revisionIndicatorColor(
+                            block.revision,
+                            cs.primary,
+                          ),
+                          onChanged: (val) => _onBlockChanged(index, val),
+                          onDelete: _blocks.length > 1
+                              ? () => _deleteBlock(index)
+                              : null,
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
             ),
           ),
@@ -954,6 +953,7 @@ class _EditorScreenState extends State<EditorScreen> {
               );
             },
           ),
+          // Minimal Icon + Label Studio Element Toolbar
           SafeArea(
             top: false,
             child: ValueListenableBuilder<String?>(
@@ -961,7 +961,7 @@ class _EditorScreenState extends State<EditorScreen> {
               builder: (context, _, __) {
                 final active = _activeBlock;
                 return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                   decoration: BoxDecoration(
                     color: cs.surface,
                     border: Border(top: BorderSide(color: cs.outline)),
@@ -969,39 +969,40 @@ class _EditorScreenState extends State<EditorScreen> {
                   child: Row(
                     children: [
                       _ElementButton(
+                        icon: Icons.movie_creation_outlined,
                         label: 'SCENE',
                         selected: active?.type == BlockType.sceneHeading,
                         onTap: () => _setFocusedBlockType(BlockType.sceneHeading),
                       ),
                       _ElementButton(
+                        icon: Icons.notes,
                         label: 'ACTION',
                         selected: active?.type == BlockType.action,
                         onTap: () => _setFocusedBlockType(BlockType.action),
                       ),
                       _ElementButton(
+                        icon: Icons.person_outline,
                         label: 'CHAR',
                         selected: active?.type == BlockType.character,
                         onTap: () => _setFocusedBlockType(BlockType.character),
                       ),
                       _ElementButton(
+                        icon: Icons.format_quote_outlined,
                         label: 'PAR',
                         selected: active?.type == BlockType.parenthetical,
                         onTap: () => _setFocusedBlockType(BlockType.parenthetical),
                       ),
                       _ElementButton(
+                        icon: Icons.chat_bubble_outline,
                         label: 'DIAL',
                         selected: active?.type == BlockType.dialogue,
                         onTap: () => _setFocusedBlockType(BlockType.dialogue),
                       ),
                       _ElementButton(
+                        icon: Icons.keyboard_tab,
                         label: 'TRANS',
                         selected: active?.type == BlockType.transition,
                         onTap: () => _setFocusedBlockType(BlockType.transition),
-                      ),
-                      IconButton(
-                        tooltip: 'Cycle Element',
-                        icon: const Icon(Icons.keyboard_tab, size: 18),
-                        onPressed: _cycleFocusedBlockType,
                       ),
                     ],
                   ),
@@ -1062,19 +1063,19 @@ class _ScreenplayBlockRow extends StatelessWidget {
         caps = TextCapitalization.sentences;
         hint = 'Describe what happens on screen...';
       case BlockType.character:
-        margin = EdgeInsets.only(top: 12, left: width * 0.26, right: width * 0.10);
+        margin = EdgeInsets.only(top: 12, left: width * 0.25, right: width * 0.10);
         textAlign = TextAlign.left;
         weight = FontWeight.w700;
         caps = TextCapitalization.characters;
         hint = 'CHARACTER';
       case BlockType.parenthetical:
-        margin = EdgeInsets.only(left: width * 0.18, right: width * 0.16);
+        margin = EdgeInsets.only(left: width * 0.17, right: width * 0.15);
         textAlign = TextAlign.left;
         weight = FontWeight.w400;
         caps = TextCapitalization.none;
         hint = '(beat)';
       case BlockType.dialogue:
-        margin = EdgeInsets.only(left: width * 0.10, right: width * 0.10, bottom: 4);
+        margin = EdgeInsets.only(left: width * 0.09, right: width * 0.09, bottom: 4);
         textAlign = TextAlign.left;
         weight = FontWeight.w400;
         caps = TextCapitalization.sentences;
@@ -1097,7 +1098,7 @@ class _ScreenplayBlockRow extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               decoration: BoxDecoration(
                 color: isFocused
-                    ? cs.onSurface.withValues(alpha: 0.055)
+                    ? cs.onSurface.withValues(alpha: 0.05)
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(4),
                 border: Border(
@@ -1176,11 +1177,13 @@ class _ScreenplayBlockRow extends StatelessWidget {
 
 class _ElementButton extends StatelessWidget {
   const _ElementButton({
+    required this.icon,
     required this.label,
     required this.selected,
     required this.onTap,
   });
 
+  final IconData icon;
   final String label;
   final bool selected;
   final VoidCallback onTap;
@@ -1188,28 +1191,36 @@ class _ElementButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final fg = selected ? cs.onPrimary : cs.onSurface;
     return Expanded(
       child: GestureDetector(
         onTap: onTap,
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 2),
-          padding: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(vertical: 6),
           decoration: BoxDecoration(
             color: selected ? cs.primary : Colors.transparent,
-            borderRadius: BorderRadius.circular(5),
+            borderRadius: BorderRadius.circular(7),
             border: Border.all(
               color: selected ? cs.primary : cs.outline,
             ),
           ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 10,
-              fontWeight: FontWeight.w700,
-              letterSpacing: 0.4,
-              color: selected ? cs.onPrimary : cs.onSurface,
-            ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15, color: fg),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 9,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.3,
+                  color: fg,
+                ),
+              ),
+            ],
           ),
         ),
       ),

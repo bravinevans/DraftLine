@@ -28,6 +28,7 @@ class DraftLineApp extends StatefulWidget {
 class _DraftLineAppState extends State<DraftLineApp> {
   late final ScriptRepository _repository;
   late final MonetizationService _monetization;
+  final ThemeMode _themeMode = ThemeMode.light;
 
   @override
   void initState() {
@@ -127,15 +128,15 @@ class _DraftLineAppState extends State<DraftLineApp> {
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,
-        scaffoldBackgroundColor: const Color(0xFFF3F1EB),
+        scaffoldBackgroundColor: const Color(0xFFEEECE4),
         colorScheme: const ColorScheme.light(
-          surface: Color(0xFFFCFBF7),
-          surfaceContainerLow: Color(0xFFF3F1EB),
+          surface: Color(0xFFFAF8F2),
+          surfaceContainerLow: Color(0xFFEEECE4),
           surfaceContainerLowest: Color(0xFFFFFFFF),
           onSurface: Color(0xFF18181B),
           primary: Color(0xFF18181B),
-          onPrimary: Color(0xFFFCFBF7),
-          outline: Color(0xFFD6D3C9),
+          onPrimary: Color(0xFFFAF8F2),
+          outline: Color(0xFFD5D1C5),
         ),
       ),
       darkTheme: ThemeData(
@@ -152,7 +153,7 @@ class _DraftLineAppState extends State<DraftLineApp> {
           outline: Color(0xFF2B2E36),
         ),
       ),
-      themeMode: ThemeMode.system,
+      themeMode: _themeMode,
       home: Builder(
         builder: (navContext) => ProjectHubScreen(
           repository: _repository,
