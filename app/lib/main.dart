@@ -51,7 +51,7 @@ class _DraftLineAppState extends State<DraftLineApp> {
   ) async {
     if (!_monetization.isPro) {
       await _showProUpgradeSheet(context);
-      return null;
+      if (!_monetization.isPro) return null;
     }
     if (!context.mounted) return null;
     final updated = await Navigator.push<Screenplay>(
@@ -72,7 +72,7 @@ class _DraftLineAppState extends State<DraftLineApp> {
   ) async {
     if (!_monetization.isPro) {
       await _showProUpgradeSheet(context);
-      return null;
+      if (!_monetization.isPro) return null;
     }
     if (!context.mounted) return null;
     final updated = await Navigator.push<Screenplay>(
@@ -100,6 +100,13 @@ class _DraftLineAppState extends State<DraftLineApp> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Not Now'),
           ),
+          OutlinedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _monetization.unlockPro();
+            },
+            child: const Text('Preview Pro'),
+          ),
           FilledButton(
             onPressed: () async {
               Navigator.pop(ctx);
@@ -120,21 +127,25 @@ class _DraftLineAppState extends State<DraftLineApp> {
       theme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.light,
-        scaffoldBackgroundColor: const Color(0xFFFCFBF7),
+        scaffoldBackgroundColor: const Color(0xFFF3F1EB),
         colorScheme: const ColorScheme.light(
           surface: Color(0xFFFCFBF7),
+          surfaceContainerLow: Color(0xFFF3F1EB),
+          surfaceContainerLowest: Color(0xFFFFFFFF),
           onSurface: Color(0xFF18181B),
           primary: Color(0xFF18181B),
           onPrimary: Color(0xFFFCFBF7),
-          outline: Color(0xFFD4D2CA),
+          outline: Color(0xFFD6D3C9),
         ),
       ),
       darkTheme: ThemeData(
         useMaterial3: true,
         brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF121316),
+        scaffoldBackgroundColor: const Color(0xFF0E0F12),
         colorScheme: const ColorScheme.dark(
-          surface: Color(0xFF121316),
+          surface: Color(0xFF16181D),
+          surfaceContainerLow: Color(0xFF0E0F12),
+          surfaceContainerLowest: Color(0xFF1C1F26),
           onSurface: Color(0xFFEAE6DF),
           primary: Color(0xFFEAE6DF),
           onPrimary: Color(0xFF121316),

@@ -176,7 +176,35 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                   onPressed: isPro
                       ? null
                       : () async {
-                          await widget.monetization.purchaseLifetimePro();
+                          await showDialog<void>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('DraftLine Pro Studio'),
+                              content: const Text(
+                                'Unlock Scene Index Cards, Script Breakdown tagging, Final Draft (.fdx) export, custom PDF watermarks, and WGA Revision Colors.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx),
+                                  child: const Text('Cancel'),
+                                ),
+                                OutlinedButton(
+                                  onPressed: () async {
+                                    Navigator.pop(ctx);
+                                    await widget.monetization.unlockPro();
+                                  },
+                                  child: const Text('Preview Pro'),
+                                ),
+                                FilledButton(
+                                  onPressed: () async {
+                                    Navigator.pop(ctx);
+                                    await widget.monetization.purchaseLifetimePro();
+                                  },
+                                  child: const Text('Buy Lifetime'),
+                                ),
+                              ],
+                            ),
+                          );
                         },
                 ),
               ),
@@ -218,7 +246,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                                   Text(
                                     script.title,
                                     style: const TextStyle(
-                                      fontFamily: 'monospace',
+                                      fontFamily: 'CourierPrime',
                                       fontWeight: FontWeight.w700,
                                       fontSize: 16,
                                     ),

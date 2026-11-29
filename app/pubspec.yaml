@@ -1,7 +1,7 @@
 name: draftline
 description: Offline-first industry-standard screenwriting studio for Android.
 publish_to: none
-version: 0.1.0+1
+version: 0.2.0+2
 
 environment:
   sdk: ^3.5.0
@@ -25,3 +25,14 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: CourierPrime
+      fonts:
+        - asset: assets/fonts/CourierPrime-Regular.ttf
+        - asset: assets/fonts/CourierPrime-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/CourierPrime-Italic.ttf
+          style: italic
+        - asset: assets/fonts/CourierPrime-BoldItalic.ttf
+          weight: 700
+          style: italic

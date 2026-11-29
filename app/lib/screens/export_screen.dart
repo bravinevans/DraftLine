@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:screenplay_core/screenplay_core.dart';
@@ -80,6 +81,14 @@ class _ExportScreenState extends State<ExportScreen> {
     return slug.isEmpty ? 'screenplay' : slug;
   }
 
+  Future<ByteData?> _loadAssetFont(String assetPath) async {
+    try {
+      return await rootBundle.load(assetPath);
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _exportPdf() async {
     setState(() => _exporting = true);
     try {
@@ -97,10 +106,21 @@ class _ExportScreenState extends State<ExportScreen> {
 
       final current = _buildUpdatedScript();
       final watermark = widget.monetization.isPro ? _watermarkCtrl.text.trim() : null;
+
+      final regFont = await _loadAssetFont('assets/fonts/CourierPrime-Regular.ttf');
+      final boldFont = await _loadAssetFont('assets/fonts/CourierPrime-Bold.ttf');
+      final italicFont = await _loadAssetFont('assets/fonts/CourierPrime-Italic.ttf');
+      final boldItalicFont =
+          await _loadAssetFont('assets/fonts/CourierPrime-BoldItalic.ttf');
+
       final bytes = await PdfExporter.export(
         current,
         watermarkText: watermark,
         includeTitlePage: _includeTitlePage,
+        regularFontData: regFont,
+        boldFontData: boldFont,
+        italicFontData: italicFont,
+        boldItalicFontData: boldItalicFont,
       );
 
       final tmp = await getTemporaryDirectory();
@@ -168,19 +188,27 @@ class _ExportScreenState extends State<ExportScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('DraftLine Pro Studio'),
         content: const Text(
-          'Unlock Final Draft (.fdx) export, custom PDF watermarks, Scene Index Cards, Script Breakdown tagging, and WGA Revision Colors with a one-time Lifetime Pro purchase.',
+          'Unlock Final Draft (.fdx) export, custom PDF watermarks, Scene Index Cards, Script Breakdown tagging, and WGA Revision Colors.',
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
+          OutlinedButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await widget.monetization.unlockPro();
+              if (mounted) setState(() {});
+            },
+            child: const Text('Preview Pro'),
+          ),
           FilledButton(
             onPressed: () async {
               Navigator.pop(ctx);
               await widget.monetization.purchaseLifetimePro();
             },
-            child: const Text('Unlock Pro'),
+            child: const Text('Buy Lifetime'),
           ),
         ],
       ),
@@ -208,6 +236,7 @@ class _ExportScreenState extends State<ExportScreen> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
+              color: cs.surfaceContainerLowest,
               border: Border.all(color: cs.outline),
               borderRadius: BorderRadius.circular(8),
             ),
@@ -220,6 +249,7 @@ class _ExportScreenState extends State<ExportScreen> {
                     Text(
                       widget.script.title,
                       style: const TextStyle(
+                        fontFamily: 'CourierPrime',
                         fontWeight: FontWeight.w700,
                         fontSize: 15,
                       ),
@@ -355,8 +385,8 @@ class _ExportScreenState extends State<ExportScreen> {
           _ExportTile(
             title: 'Hollywood PDF',
             subtitle: isPro
-                ? 'US Letter 8.5"×11", Courier 12pt, WGA margins & revision asterisks'
-                : 'US Letter 8.5"×11", Courier 12pt (Ad-supported free export)',
+                ? 'US Letter 8.5"×11", Courier Prime 12pt, WGA margins & revision asterisks'
+                : 'US Letter 8.5"×11", Courier Prime 12pt (Ad-supported free export)',
             badge: 'PDF',
             onTap: _exporting ? null : _exportPdf,
           ),
@@ -404,6 +434,7 @@ class _ExportTile extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(14),
         decoration: BoxDecoration(
+          color: cs.surfaceContainerLowest,
           border: Border.all(color: cs.outline),
           borderRadius: BorderRadius.circular(8),
         ),

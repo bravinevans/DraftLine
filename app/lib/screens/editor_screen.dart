@@ -1,8 +1,19 @@
 import 'dart:async';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:screenplay_core/screenplay_core.dart';
 import '../services/monetization_service.dart';
 import 'export_screen.dart';
+
+class _UpperCaseTextFormatter extends TextInputFormatter {
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    return newValue.copyWith(text: newValue.text.toUpperCase());
+  }
+}
 
 class EditorScreen extends StatefulWidget {
   const EditorScreen({
@@ -25,21 +36,35 @@ class EditorScreen extends StatefulWidget {
 }
 
 class _EditorScreenState extends State<EditorScreen> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  final ScrollController _scrollController = ScrollController();
+
   late Screenplay _script;
   late List<ScriptBlock> _blocks;
   final Map<String, TextEditingController> _controllers = {};
   final Map<String, FocusNode> _focusNodes = {};
-  String? _focusedBlockId;
-  Timer? _debounce;
-  bool _saving = false;
 
-  static const List<String> _scenePrefixes = [
+  final ValueNotifier<String?> _focusedIdNotifier = ValueNotifier<String?>(null);
+  final ValueNotifier<bool> _savingNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<String> _pageStatsNotifier = ValueNotifier<String>('1/8 pg');
+
+  final List<List<ScriptBlock>> _undoStack = [];
+  final List<List<ScriptBlock>> _redoStack = [];
+  Timer? _debounce;
+
+  static const List<String> _sceneChips = [
     'INT. ',
     'EXT. ',
     'INT./EXT. ',
-    'DAY',
-    'NIGHT',
-    'CONTINUOUS',
+    ' - DAY',
+    ' - NIGHT',
+    ' - CONTINUOUS',
+  ];
+
+  static const List<String> _characterChips = [
+    '(V.O.)',
+    '(O.S.)',
+    "(CONT'D)",
   ];
 
   @override
@@ -60,23 +85,37 @@ class _EditorScreenState extends State<EditorScreen> {
     for (final b in _blocks) {
       _registerBlock(b);
     }
-    _focusedBlockId = _blocks.first.id;
+    _focusedIdNotifier.value = _blocks.first.id;
+    _recomputePageStats();
   }
 
   void _registerBlock(ScriptBlock block) {
-    _controllers[block.id] = TextEditingController(text: block.text);
+    final initialText = _requiresUppercase(block.type)
+        ? block.text.toUpperCase()
+        : block.text;
+    _controllers[block.id] = TextEditingController(text: initialText);
     final node = FocusNode();
     node.addListener(() {
-      if (node.hasFocus && mounted) {
-        setState(() => _focusedBlockId = block.id);
+      if (node.hasFocus && mounted && _focusedIdNotifier.value != block.id) {
+        _focusedIdNotifier.value = block.id;
       }
     });
     _focusNodes[block.id] = node;
   }
 
+  bool _requiresUppercase(BlockType type) {
+    return type == BlockType.sceneHeading ||
+        type == BlockType.character ||
+        type == BlockType.transition;
+  }
+
   @override
   void dispose() {
     _debounce?.cancel();
+    _scrollController.dispose();
+    _focusedIdNotifier.dispose();
+    _savingNotifier.dispose();
+    _pageStatsNotifier.dispose();
     for (final c in _controllers.values) {
       c.dispose();
     }
@@ -87,20 +126,77 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   ScriptBlock? get _activeBlock {
-    if (_focusedBlockId == null) return null;
+    final id = _focusedIdNotifier.value;
+    if (id == null) return null;
     for (final b in _blocks) {
-      if (b.id == _focusedBlockId) return b;
+      if (b.id == id) return b;
     }
     return null;
   }
 
+  void _pushUndoSnapshot() {
+    final snapshot = _blocks
+        .map((b) => b.copyWith(text: _controllers[b.id]?.text ?? b.text))
+        .toList();
+    _undoStack.add(snapshot);
+    if (_undoStack.length > 50) {
+      _undoStack.removeAt(0);
+    }
+    _redoStack.clear();
+  }
+
+  void _undo() {
+    if (_undoStack.isEmpty) return;
+    final currentSnapshot = _blocks
+        .map((b) => b.copyWith(text: _controllers[b.id]?.text ?? b.text))
+        .toList();
+    _redoStack.add(currentSnapshot);
+    final previous = _undoStack.removeLast();
+    _restoreSnapshot(previous);
+  }
+
+  void _redo() {
+    if (_redoStack.isEmpty) return;
+    final currentSnapshot = _blocks
+        .map((b) => b.copyWith(text: _controllers[b.id]?.text ?? b.text))
+        .toList();
+    _undoStack.add(currentSnapshot);
+    final next = _redoStack.removeLast();
+    _restoreSnapshot(next);
+  }
+
+  void _restoreSnapshot(List<ScriptBlock> snapshot) {
+    setState(() {
+      _blocks = List<ScriptBlock>.from(snapshot);
+      for (final b in _blocks) {
+        if (!_controllers.containsKey(b.id)) {
+          _registerBlock(b);
+        } else {
+          _controllers[b.id]!.text = b.text;
+        }
+      }
+      if (_blocks.isNotEmpty &&
+          !_blocks.any((b) => b.id == _focusedIdNotifier.value)) {
+        _focusedIdNotifier.value = _blocks.first.id;
+      }
+    });
+    _recomputePageStats();
+    _scheduleSave();
+  }
+
+  void _recomputePageStats() {
+    final pagination = HollywoodPaginator.paginate(_blocks);
+    _pageStatsNotifier.value = pagination.formattedPageCount;
+  }
+
   void _scheduleSave() {
-    setState(() => _saving = true);
+    _savingNotifier.value = true;
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () async {
+    _debounce = Timer(const Duration(milliseconds: 400), () async {
       final updated = _syncScriptFromBlocks();
+      _recomputePageStats();
       await widget.onSave(updated);
-      if (mounted) setState(() => _saving = false);
+      if (mounted) _savingNotifier.value = false;
     });
   }
 
@@ -108,7 +204,8 @@ class _EditorScreenState extends State<EditorScreen> {
     var sceneNum = 0;
     final normalized = <ScriptBlock>[];
     for (final b in _blocks) {
-      final text = _controllers[b.id]?.text ?? b.text;
+      final rawText = _controllers[b.id]?.text ?? b.text;
+      final text = _requiresUppercase(b.type) ? rawText.toUpperCase() : rawText;
       if (b.type == BlockType.sceneHeading) {
         sceneNum++;
         normalized.add(b.copyWith(text: text, sceneNumber: '$sceneNum'));
@@ -125,43 +222,97 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _onBlockChanged(int index, String value) {
-    // Smart Enter detection: inserting a newline advances to the next screenplay element
+    final block = _blocks[index];
+
+    // 1. Final Draft Auto-Format on Enter (\n)
     if (value.contains('\n')) {
       final cleaned = value.replaceAll('\n', '');
-      _controllers[_blocks[index].id]?.text = cleaned;
-      _controllers[_blocks[index].id]?.selection =
+      _controllers[block.id]?.text = cleaned;
+      _controllers[block.id]?.selection =
           TextSelection.collapsed(offset: cleaned.length);
+
+      // Pressing Enter on an empty Character or Dialogue block exits back to Action
+      if (cleaned.trim().isEmpty &&
+          (block.type == BlockType.character ||
+              block.type == BlockType.dialogue ||
+              block.type == BlockType.parenthetical)) {
+        _pushUndoSnapshot();
+        setState(() {
+          _updateBlockAt(index, text: '', type: BlockType.action);
+        });
+        return;
+      }
+
       _updateBlockAt(index, text: cleaned);
       _insertSmartNextBlock(index);
       return;
     }
+
+    // 2. Smart Fountain/Final Draft prefix auto-detection on Action lines
+    if (block.type == BlockType.action) {
+      final upperTrim = value.trimLeft().toUpperCase();
+      if (upperTrim.startsWith('INT. ') ||
+          upperTrim.startsWith('EXT. ') ||
+          upperTrim.startsWith('INT./EXT. ')) {
+        _pushUndoSnapshot();
+        setState(() {
+          _updateBlockAt(index, text: value.toUpperCase(), type: BlockType.sceneHeading);
+        });
+        return;
+      }
+      if (upperTrim.endsWith(' TO:') && value == value.toUpperCase() && upperTrim.length >= 6) {
+        _pushUndoSnapshot();
+        setState(() {
+          _updateBlockAt(index, text: value.toUpperCase(), type: BlockType.transition);
+        });
+        return;
+      }
+    }
+
     _updateBlockAt(index, text: value);
   }
 
   void _updateBlockAt(int index, {String? text, BlockType? type}) {
     final current = _blocks[index];
+    final targetType = type ?? current.type;
+    var nextText = text ?? current.text;
+    if (_requiresUppercase(targetType)) {
+      nextText = nextText.toUpperCase();
+      final ctrl = _controllers[current.id];
+      if (ctrl != null && ctrl.text != nextText) {
+        final offset = ctrl.selection.baseOffset.clamp(0, nextText.length);
+        ctrl.value = TextEditingValue(
+          text: nextText,
+          selection: TextSelection.collapsed(offset: offset),
+        );
+      }
+    }
+
     final activeRev = _script.activeRevision;
     final markRevision = activeRev != RevisionColor.white;
     _blocks[index] = current.copyWith(
-      text: text ?? current.text,
-      type: type ?? current.type,
+      text: nextText,
+      type: targetType,
       revision: markRevision ? activeRev : current.revision,
     );
     _scheduleSave();
   }
 
+  /// Final Draft standard progression:
+  /// Scene -> Action -> Action | Character -> Dialogue -> Character | Parenthetical -> Dialogue | Transition -> Scene
   BlockType _nextSmartType(BlockType current) {
     return switch (current) {
       BlockType.sceneHeading => BlockType.action,
       BlockType.action => BlockType.action,
       BlockType.character => BlockType.dialogue,
       BlockType.parenthetical => BlockType.dialogue,
-      BlockType.dialogue => BlockType.action,
+      BlockType.dialogue => BlockType.character,
       BlockType.transition => BlockType.sceneHeading,
     };
   }
 
   void _insertSmartNextBlock(int index) {
+    _pushUndoSnapshot();
     final nextType = _nextSmartType(_blocks[index].type);
     final newBlock = ScriptBlock(
       id: 'blk_${DateTime.now().microsecondsSinceEpoch}',
@@ -174,7 +325,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _registerBlock(newBlock);
     setState(() {
       _blocks.insert(index + 1, newBlock);
-      _focusedBlockId = newBlock.id;
+      _focusedIdNotifier.value = newBlock.id;
     });
     _scheduleSave();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -183,8 +334,9 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _setFocusedBlockType(BlockType newType) {
-    final idx = _blocks.indexWhere((b) => b.id == _focusedBlockId);
+    final idx = _blocks.indexWhere((b) => b.id == _focusedIdNotifier.value);
     if (idx == -1) return;
+    _pushUndoSnapshot();
     setState(() {
       _updateBlockAt(idx, type: newType);
     });
@@ -207,17 +359,18 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _deleteBlock(int index) {
     if (_blocks.length <= 1) return;
+    _pushUndoSnapshot();
     final removed = _blocks[index];
     final prevIndex = (index - 1).clamp(0, _blocks.length - 2);
     setState(() {
       _blocks.removeAt(index);
       _controllers.remove(removed.id)?.dispose();
       _focusNodes.remove(removed.id)?.dispose();
-      _focusedBlockId = _blocks[prevIndex].id;
+      _focusedIdNotifier.value = _blocks[prevIndex].id;
     });
     _scheduleSave();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNodes[_focusedBlockId]?.requestFocus();
+      _focusNodes[_focusedIdNotifier.value]?.requestFocus();
     });
   }
 
@@ -227,15 +380,23 @@ class _EditorScreenState extends State<EditorScreen> {
     final ctrl = _controllers[active.id];
     if (ctrl == null) return;
 
+    _pushUndoSnapshot();
     final String nextText;
     if (active.type == BlockType.character) {
-      nextText = snippet;
+      if (snippet.startsWith('(')) {
+        final base = ctrl.text
+            .replaceAll(RegExp(r"\s*\((V\.O\.|O\.S\.|O\.C\.|CONT'D)\)\s*$"), '')
+            .trim();
+        nextText = base.isEmpty ? snippet : '$base $snippet';
+      } else {
+        nextText = snippet.toUpperCase();
+      }
     } else {
       final cur = ctrl.text;
-      if (cur.isEmpty || cur.endsWith(' ')) {
-        nextText = '$cur$snippet';
+      if (cur.isEmpty || cur.endsWith(' ') || snippet.startsWith(' ')) {
+        nextText = '$cur$snippet'.toUpperCase();
       } else {
-        nextText = '$cur - $snippet';
+        nextText = '$cur $snippet'.toUpperCase();
       }
     }
 
@@ -245,6 +406,173 @@ class _EditorScreenState extends State<EditorScreen> {
     if (idx != -1) {
       _updateBlockAt(idx, text: nextText);
     }
+  }
+
+  Future<void> _showFindReplaceDialog() async {
+    final findCtrl = TextEditingController();
+    final replaceCtrl = TextEditingController();
+
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Find & Replace'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: findCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(
+                labelText: 'Find text',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: replaceCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Replace with',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final query = findCtrl.text;
+              if (query.isEmpty) return;
+              _pushUndoSnapshot();
+              var count = 0;
+              for (var i = 0; i < _blocks.length; i++) {
+                final b = _blocks[i];
+                final currentText = _controllers[b.id]?.text ?? b.text;
+                if (currentText.contains(query)) {
+                  count++;
+                  final updated = currentText.replaceAll(query, replaceCtrl.text);
+                  _controllers[b.id]?.text = updated;
+                  _updateBlockAt(i, text: updated);
+                }
+              }
+              Navigator.pop(ctx);
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Updated $count block(s).')),
+                );
+              }
+            },
+            child: const Text('Replace All'),
+          ),
+        ],
+      ),
+    );
+    findCtrl.dispose();
+    replaceCtrl.dispose();
+  }
+
+  Future<void> _quickTagActiveBlockToBreakdown() async {
+    final active = _activeBlock;
+    if (active == null) return;
+    final activeIdx = _blocks.indexOf(active);
+
+    // Find enclosing scene heading block ID
+    String? sceneBlockId;
+    for (var i = activeIdx; i >= 0; i--) {
+      if (_blocks[i].type == BlockType.sceneHeading) {
+        sceneBlockId = _blocks[i].id;
+        break;
+      }
+    }
+    if (sceneBlockId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Add a Scene Heading above this line first.')),
+      );
+      return;
+    }
+
+    final ctrl = _controllers[active.id];
+    final selectedText = (ctrl != null &&
+            ctrl.selection.isValid &&
+            !ctrl.selection.isCollapsed)
+        ? ctrl.text.substring(ctrl.selection.start, ctrl.selection.end).trim()
+        : (ctrl?.text.trim() ?? active.text.trim());
+
+    final labelCtrl = TextEditingController(text: selectedText);
+    var category = BreakdownCategory.props;
+
+    final tag = await showDialog<BreakdownTag>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Tag to Script Breakdown'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<BreakdownCategory>(
+                initialValue: category,
+                decoration: const InputDecoration(
+                  labelText: 'Department',
+                  border: OutlineInputBorder(),
+                ),
+                items: BreakdownCategory.values
+                    .map((c) => DropdownMenuItem(value: c, child: Text(c.displayName)))
+                    .toList(),
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => category = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: labelCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Element',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (labelCtrl.text.trim().isEmpty) return;
+                Navigator.pop(
+                  ctx,
+                  BreakdownTag(
+                    id: 'tag_${DateTime.now().microsecondsSinceEpoch}',
+                    sceneBlockId: sceneBlockId!,
+                    category: category,
+                    label: labelCtrl.text.trim(),
+                  ),
+                );
+              },
+              child: const Text('Tag'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (tag != null) {
+      _script = _script.copyWith(
+        breakdownTags: [..._script.breakdownTags, tag],
+        updatedAt: DateTime.now(),
+      );
+      await widget.onSave(_script);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Tagged "${tag.label}" under ${tag.category.displayName}.')),
+        );
+      }
+    }
+    labelCtrl.dispose();
   }
 
   void _pickRevisionColor() {
@@ -268,7 +596,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Edits made in an active revision color are automatically marked with a right-margin asterisk (*).',
+                  'Edits made in an active revision color are marked with a right-margin asterisk (*).',
                   style: TextStyle(fontSize: 12),
                 ),
                 const SizedBox(height: 12),
@@ -312,61 +640,147 @@ class _EditorScreenState extends State<EditorScreen> {
     };
   }
 
+  String _elementBadgeName(BlockType? type) {
+    if (type == null) return 'ACTION';
+    return switch (type) {
+      BlockType.sceneHeading => 'SCENE',
+      BlockType.action => 'ACTION',
+      BlockType.character => 'CHARACTER',
+      BlockType.parenthetical => 'PAREN',
+      BlockType.dialogue => 'DIALOGUE',
+      BlockType.transition => 'TRANSITION',
+    };
+  }
+
+  void _jumpToBlock(int index) {
+    Navigator.pop(context); // Close Scene Navigator drawer
+    final target = _blocks[index];
+    _focusedIdNotifier.value = target.id;
+    _focusNodes[target.id]?.requestFocus();
+    if (_scrollController.hasClients) {
+      _scrollController.animateTo(
+        (index * 56.0).clamp(0.0, _scrollController.position.maxScrollExtent),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final pagination = HollywoodPaginator.paginate(_blocks);
-    final active = _activeBlock;
-    final characters = _script.uniqueCharacters;
-
-    final List<String> suggestions;
-    if (active?.type == BlockType.character) {
-      suggestions = characters.isEmpty ? const ['MAYA', 'DETECTIVE'] : characters;
-    } else if (active?.type == BlockType.sceneHeading) {
-      suggestions = _scenePrefixes;
-    } else {
-      suggestions = const [];
+    final sceneHeadings = <(int, ScriptBlock)>[];
+    for (var i = 0; i < _blocks.length; i++) {
+      if (_blocks[i].type == BlockType.sceneHeading) {
+        sceneHeadings.add((i, _blocks[i]));
+      }
     }
 
     return Scaffold(
+      key: _scaffoldKey,
+      backgroundColor: cs.surfaceContainerLow,
+      endDrawer: Drawer(
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Text(
+                  'SCENE NAVIGATOR (${sceneHeadings.length})',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.0,
+                  ),
+                ),
+              ),
+              Divider(height: 1, color: cs.outline),
+              Expanded(
+                child: sceneHeadings.isEmpty
+                    ? const Center(child: Text('No scene headings yet.'))
+                    : ListView.separated(
+                        itemCount: sceneHeadings.length,
+                        separatorBuilder: (_, __) => Divider(height: 1, color: cs.outline),
+                        itemBuilder: (_, idx) {
+                          final (blockIndex, sceneBlock) = sceneHeadings[idx];
+                          return ListTile(
+                            dense: true,
+                            title: Text(
+                              '${idx + 1}. ${sceneBlock.text.isEmpty ? 'UNTITLED SCENE' : sceneBlock.text}',
+                              style: const TextStyle(
+                                fontFamily: 'CourierPrime',
+                                fontWeight: FontWeight.w700,
+                                fontSize: 12.5,
+                              ),
+                            ),
+                            onTap: () => _jumpToBlock(blockIndex),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ),
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
+        backgroundColor: cs.surface,
         elevation: 0,
         titleSpacing: 0,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              _script.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-            ),
-            Text(
-              '${pagination.formattedPageCount}  •  ${_saving ? 'Saving...' : 'Saved'}',
-              style: TextStyle(
-                fontSize: 11,
-                color: cs.onSurface.withValues(alpha: 0.6),
-              ),
-            ),
-          ],
+        title: ValueListenableBuilder<String?>(
+          valueListenable: _focusedIdNotifier,
+          builder: (context, focusedId, _) {
+            final active = _activeBlock;
+            return ValueListenableBuilder<String>(
+              valueListenable: _pageStatsNotifier,
+              builder: (context, stats, _) {
+                return ValueListenableBuilder<bool>(
+                  valueListenable: _savingNotifier,
+                  builder: (context, isSaving, _) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _script.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontFamily: 'CourierPrime',
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        Text(
+                          '$stats • ${_elementBadgeName(active?.type)} • ${isSaving ? 'Saving' : 'Saved'}',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onSurface.withValues(alpha: 0.62),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                );
+              },
+            );
+          },
         ),
         actions: [
-          if (_script.activeRevision != RevisionColor.white)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
-              child: ActionChip(
-                label: Text(
-                  _script.activeRevision.name.toUpperCase(),
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
-                ),
-                onPressed: _pickRevisionColor,
-              ),
-            ),
+          IconButton(
+            tooltip: 'Undo',
+            icon: const Icon(Icons.undo, size: 19),
+            onPressed: _undoStack.isEmpty ? null : _undo,
+          ),
+          IconButton(
+            tooltip: 'Redo',
+            icon: const Icon(Icons.redo, size: 19),
+            onPressed: _redoStack.isEmpty ? null : _redo,
+          ),
           if (widget.onOpenCorkboard != null)
             IconButton(
-              tooltip: 'Scene Index Cards',
-              icon: const Icon(Icons.view_agenda_outlined, size: 20),
+              tooltip: 'Beat Board',
+              icon: const Icon(Icons.view_agenda_outlined, size: 19),
               onPressed: () async {
                 final synced = _syncScriptFromBlocks();
                 final updated = await widget.onOpenCorkboard!(synced);
@@ -382,24 +796,25 @@ class _EditorScreenState extends State<EditorScreen> {
                       }
                     }
                   });
-                }
-              },
-            ),
-          if (widget.onOpenBreakdown != null)
-            IconButton(
-              tooltip: 'Script Breakdown',
-              icon: const Icon(Icons.sell_outlined, size: 20),
-              onPressed: () async {
-                final synced = _syncScriptFromBlocks();
-                final updated = await widget.onOpenBreakdown!(synced);
-                if (updated != null && mounted) {
-                  setState(() => _script = updated);
+                  _recomputePageStats();
                 }
               },
             ),
           PopupMenuButton<String>(
             onSelected: (val) async {
-              if (val == 'revision') {
+              if (val == 'scenes') {
+                _scaffoldKey.currentState?.openEndDrawer();
+              } else if (val == 'find') {
+                await _showFindReplaceDialog();
+              } else if (val == 'tag') {
+                await _quickTagActiveBlockToBreakdown();
+              } else if (val == 'breakdown' && widget.onOpenBreakdown != null) {
+                final synced = _syncScriptFromBlocks();
+                final updated = await widget.onOpenBreakdown!(synced);
+                if (updated != null && mounted) {
+                  setState(() => _script = updated);
+                }
+              } else if (val == 'revision') {
                 _pickRevisionColor();
               } else if (val == 'export') {
                 final synced = _syncScriptFromBlocks();
@@ -419,14 +834,12 @@ class _EditorScreenState extends State<EditorScreen> {
               }
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(
-                value: 'revision',
-                child: Text('WGA Revision Mode'),
-              ),
-              PopupMenuItem(
-                value: 'export',
-                child: Text('Export PDF / Fountain / FDX'),
-              ),
+              PopupMenuItem(value: 'scenes', child: Text('Scene Navigator')),
+              PopupMenuItem(value: 'find', child: Text('Find & Replace')),
+              PopupMenuItem(value: 'tag', child: Text('Tag Line to Breakdown')),
+              PopupMenuItem(value: 'breakdown', child: Text('Breakdown Report')),
+              PopupMenuItem(value: 'revision', child: Text('WGA Revision Mode')),
+              PopupMenuItem(value: 'export', child: Text('Export PDF / Fountain / FDX')),
             ],
           ),
         ],
@@ -435,112 +848,157 @@ class _EditorScreenState extends State<EditorScreen> {
         children: [
           Divider(height: 1, color: cs.outline),
           Expanded(
-            child: ListView.builder(
-              padding: const EdgeInsets.fromLTRB(18, 20, 14, 40),
-              itemCount: _blocks.length + 1,
-              itemBuilder: (context, index) {
-                if (index == _blocks.length) {
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 24),
-                    child: OutlinedButton.icon(
-                      onPressed: () => _insertSmartNextBlock(_blocks.length - 1),
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add Next Block'),
-                    ),
-                  );
-                }
-
-                final block = _blocks[index];
-                final isFocused = block.id == _focusedBlockId;
-                return _ScreenplayBlockRow(
-                  key: ValueKey(block.id),
-                  block: block,
-                  controller: _controllers[block.id]!,
-                  focusNode: _focusNodes[block.id]!,
-                  isFocused: isFocused,
-                  revisionColor: _revisionIndicatorColor(block.revision, cs.primary),
-                  onChanged: (val) => _onBlockChanged(index, val),
-                  onDelete: _blocks.length > 1 ? () => _deleteBlock(index) : null,
-                );
-              },
-            ),
-          ),
-          if (suggestions.isNotEmpty)
-            Container(
-              height: 40,
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 8),
               decoration: BoxDecoration(
                 color: cs.surface,
-                border: Border(top: BorderSide(color: cs.outline)),
+                border: Border.symmetric(
+                  vertical: BorderSide(color: cs.outline),
+                ),
               ),
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                itemCount: suggestions.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  return ActionChip(
-                    label: Text(
-                      suggestions[i],
-                      style: const TextStyle(
-                        fontFamily: 'monospace',
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    padding: EdgeInsets.zero,
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _insertSuggestion(suggestions[i]),
+              child: ValueListenableBuilder<String?>(
+                valueListenable: _focusedIdNotifier,
+                builder: (context, focusedId, _) {
+                  return ListView.builder(
+                    controller: _scrollController,
+                    padding: const EdgeInsets.fromLTRB(16, 18, 10, 48),
+                    itemCount: _blocks.length + 1,
+                    itemBuilder: (context, index) {
+                      if (index == _blocks.length) {
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 20),
+                          child: OutlinedButton.icon(
+                            onPressed: () => _insertSmartNextBlock(_blocks.length - 1),
+                            icon: const Icon(Icons.add, size: 17),
+                            label: const Text(
+                              'New Line / Next Element',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        );
+                      }
+
+                      final block = _blocks[index];
+                      return _ScreenplayBlockRow(
+                        key: ValueKey(block.id),
+                        block: block,
+                        controller: _controllers[block.id]!,
+                        focusNode: _focusNodes[block.id]!,
+                        isFocused: block.id == focusedId,
+                        enforceUppercase: _requiresUppercase(block.type),
+                        revisionColor: _revisionIndicatorColor(
+                          block.revision,
+                          cs.primary,
+                        ),
+                        onChanged: (val) => _onBlockChanged(index, val),
+                        onDelete: _blocks.length > 1
+                            ? () => _deleteBlock(index)
+                            : null,
+                      );
+                    },
                   );
                 },
               ),
             ),
+          ),
+          ValueListenableBuilder<String?>(
+            valueListenable: _focusedIdNotifier,
+            builder: (context, _, __) {
+              final active = _activeBlock;
+              final characters = _script.uniqueCharacters;
+              final List<String> suggestions;
+              if (active?.type == BlockType.character) {
+                suggestions = [...characters, ..._characterChips];
+              } else if (active?.type == BlockType.sceneHeading) {
+                suggestions = _sceneChips;
+              } else {
+                suggestions = const [];
+              }
+
+              if (suggestions.isEmpty) return const SizedBox.shrink();
+              return Container(
+                height: 38,
+                decoration: BoxDecoration(
+                  color: cs.surface,
+                  border: Border(top: BorderSide(color: cs.outline)),
+                ),
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  itemCount: suggestions.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 6),
+                  itemBuilder: (_, i) {
+                    return ActionChip(
+                      label: Text(
+                        suggestions[i],
+                        style: const TextStyle(
+                          fontFamily: 'CourierPrime',
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      padding: EdgeInsets.zero,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => _insertSuggestion(suggestions[i]),
+                    );
+                  },
+                ),
+              );
+            },
+          ),
           SafeArea(
             top: false,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              decoration: BoxDecoration(
-                color: cs.surface,
-                border: Border(top: BorderSide(color: cs.outline)),
-              ),
-              child: Row(
-                children: [
-                  _ElementButton(
-                    label: 'SCENE',
-                    selected: active?.type == BlockType.sceneHeading,
-                    onTap: () => _setFocusedBlockType(BlockType.sceneHeading),
+            child: ValueListenableBuilder<String?>(
+              valueListenable: _focusedIdNotifier,
+              builder: (context, _, __) {
+                final active = _activeBlock;
+                return Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+                  decoration: BoxDecoration(
+                    color: cs.surface,
+                    border: Border(top: BorderSide(color: cs.outline)),
                   ),
-                  _ElementButton(
-                    label: 'ACTION',
-                    selected: active?.type == BlockType.action,
-                    onTap: () => _setFocusedBlockType(BlockType.action),
+                  child: Row(
+                    children: [
+                      _ElementButton(
+                        label: 'SCENE',
+                        selected: active?.type == BlockType.sceneHeading,
+                        onTap: () => _setFocusedBlockType(BlockType.sceneHeading),
+                      ),
+                      _ElementButton(
+                        label: 'ACTION',
+                        selected: active?.type == BlockType.action,
+                        onTap: () => _setFocusedBlockType(BlockType.action),
+                      ),
+                      _ElementButton(
+                        label: 'CHAR',
+                        selected: active?.type == BlockType.character,
+                        onTap: () => _setFocusedBlockType(BlockType.character),
+                      ),
+                      _ElementButton(
+                        label: 'PAR',
+                        selected: active?.type == BlockType.parenthetical,
+                        onTap: () => _setFocusedBlockType(BlockType.parenthetical),
+                      ),
+                      _ElementButton(
+                        label: 'DIAL',
+                        selected: active?.type == BlockType.dialogue,
+                        onTap: () => _setFocusedBlockType(BlockType.dialogue),
+                      ),
+                      _ElementButton(
+                        label: 'TRANS',
+                        selected: active?.type == BlockType.transition,
+                        onTap: () => _setFocusedBlockType(BlockType.transition),
+                      ),
+                      IconButton(
+                        tooltip: 'Cycle Element',
+                        icon: const Icon(Icons.keyboard_tab, size: 18),
+                        onPressed: _cycleFocusedBlockType,
+                      ),
+                    ],
                   ),
-                  _ElementButton(
-                    label: 'CHAR',
-                    selected: active?.type == BlockType.character,
-                    onTap: () => _setFocusedBlockType(BlockType.character),
-                  ),
-                  _ElementButton(
-                    label: 'PAR',
-                    selected: active?.type == BlockType.parenthetical,
-                    onTap: () => _setFocusedBlockType(BlockType.parenthetical),
-                  ),
-                  _ElementButton(
-                    label: 'DIAL',
-                    selected: active?.type == BlockType.dialogue,
-                    onTap: () => _setFocusedBlockType(BlockType.dialogue),
-                  ),
-                  _ElementButton(
-                    label: 'TRANS',
-                    selected: active?.type == BlockType.transition,
-                    onTap: () => _setFocusedBlockType(BlockType.transition),
-                  ),
-                  IconButton(
-                    tooltip: 'Cycle Element',
-                    icon: const Icon(Icons.keyboard_tab, size: 18),
-                    onPressed: _cycleFocusedBlockType,
-                  ),
-                ],
-              ),
+                );
+              },
             ),
           ),
         ],
@@ -556,6 +1014,7 @@ class _ScreenplayBlockRow extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.isFocused,
+    required this.enforceUppercase,
     required this.revisionColor,
     required this.onChanged,
     this.onDelete,
@@ -565,6 +1024,7 @@ class _ScreenplayBlockRow extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final bool isFocused;
+  final bool enforceUppercase;
   final Color revisionColor;
   final ValueChanged<String> onChanged;
   final VoidCallback? onDelete;
@@ -574,7 +1034,6 @@ class _ScreenplayBlockRow extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
 
-    // Responsive WGA proportions scaled cleanly for mobile viewport
     final EdgeInsets margin;
     final TextAlign textAlign;
     final FontWeight weight;
@@ -595,19 +1054,19 @@ class _ScreenplayBlockRow extends StatelessWidget {
         caps = TextCapitalization.sentences;
         hint = 'Describe what happens on screen...';
       case BlockType.character:
-        margin = EdgeInsets.only(top: 12, left: width * 0.28, right: width * 0.12);
+        margin = EdgeInsets.only(top: 12, left: width * 0.26, right: width * 0.10);
         textAlign = TextAlign.left;
         weight = FontWeight.w700;
         caps = TextCapitalization.characters;
         hint = 'CHARACTER';
       case BlockType.parenthetical:
-        margin = EdgeInsets.only(left: width * 0.20, right: width * 0.18);
+        margin = EdgeInsets.only(left: width * 0.18, right: width * 0.16);
         textAlign = TextAlign.left;
         weight = FontWeight.w400;
         caps = TextCapitalization.none;
         hint = '(beat)';
       case BlockType.dialogue:
-        margin = EdgeInsets.only(left: width * 0.12, right: width * 0.12, bottom: 4);
+        margin = EdgeInsets.only(left: width * 0.10, right: width * 0.10, bottom: 4);
         textAlign = TextAlign.left;
         weight = FontWeight.w400;
         caps = TextCapitalization.sentences;
@@ -629,8 +1088,16 @@ class _ScreenplayBlockRow extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
               decoration: BoxDecoration(
-                color: isFocused ? cs.onSurface.withValues(alpha: 0.05) : Colors.transparent,
+                color: isFocused
+                    ? cs.onSurface.withValues(alpha: 0.055)
+                    : Colors.transparent,
                 borderRadius: BorderRadius.circular(4),
+                border: Border(
+                  left: BorderSide(
+                    width: 2,
+                    color: isFocused ? cs.primary : Colors.transparent,
+                  ),
+                ),
               ),
               child: TextField(
                 controller: controller,
@@ -639,10 +1106,12 @@ class _ScreenplayBlockRow extends StatelessWidget {
                 textInputAction: TextInputAction.newline,
                 textAlign: textAlign,
                 textCapitalization: caps,
+                inputFormatters:
+                    enforceUppercase ? [_UpperCaseTextFormatter()] : null,
                 style: TextStyle(
-                  fontFamily: 'monospace',
+                  fontFamily: 'CourierPrime',
                   fontSize: 13.5,
-                  height: 1.4,
+                  height: 1.42,
                   fontWeight: weight,
                   color: cs.onSurface,
                 ),
@@ -652,7 +1121,7 @@ class _ScreenplayBlockRow extends StatelessWidget {
                   contentPadding: EdgeInsets.zero,
                   hintText: hint,
                   hintStyle: TextStyle(
-                    fontFamily: 'monospace',
+                    fontFamily: 'CourierPrime',
                     fontSize: 13.5,
                     color: cs.onSurface.withValues(alpha: 0.3),
                   ),
@@ -662,7 +1131,7 @@ class _ScreenplayBlockRow extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 24,
+            width: 22,
             child: block.isRevised
                 ? Padding(
                     padding: const EdgeInsets.only(top: 4),
@@ -670,9 +1139,9 @@ class _ScreenplayBlockRow extends StatelessWidget {
                       '*',
                       textAlign: TextAlign.right,
                       style: TextStyle(
-                        fontFamily: 'monospace',
+                        fontFamily: 'CourierPrime',
                         fontSize: 15,
-                        fontWeight: FontWeight.w900,
+                        fontWeight: FontWeight.w700,
                         color: revisionColor,
                       ),
                     ),

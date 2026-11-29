@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -9,6 +10,10 @@ class PdfExporter {
     Screenplay script, {
     String? watermarkText,
     bool includeTitlePage = true,
+    ByteData? regularFontData,
+    ByteData? boldFontData,
+    ByteData? italicFontData,
+    ByteData? boldItalicFontData,
   }) async {
     final doc = pw.Document(
       title: script.titlePage.title,
@@ -16,11 +21,28 @@ class PdfExporter {
       creator: 'DraftLine Screenwriting Studio',
     );
 
-    final courier = pw.Font.courier();
-    final courierBold = pw.Font.courierBold();
+    final regBytes = regularFontData ?? _loadLocalFont('CourierPrime-Regular.ttf');
+    final boldBytes = boldFontData ?? _loadLocalFont('CourierPrime-Bold.ttf');
+    final italicBytes = italicFontData ?? _loadLocalFont('CourierPrime-Italic.ttf');
+    final boldItalicBytes =
+        boldItalicFontData ?? _loadLocalFont('CourierPrime-BoldItalic.ttf');
+
+    final pw.Font courier =
+        regBytes != null ? pw.Font.ttf(regBytes) : pw.Font.courier();
+    final pw.Font courierBold =
+        boldBytes != null ? pw.Font.ttf(boldBytes) : pw.Font.courierBold();
+    final pw.Font courierItalic = italicBytes != null
+        ? pw.Font.ttf(italicBytes)
+        : pw.Font.courierOblique();
+    final pw.Font courierBoldItalic = boldItalicBytes != null
+        ? pw.Font.ttf(boldItalicBytes)
+        : pw.Font.courierBoldOblique();
 
     final baseStyle = pw.TextStyle(
       font: courier,
+      fontBold: courierBold,
+      fontItalic: courierItalic,
+      fontBoldItalic: courierBoldItalic,
       fontSize: 12,
       lineSpacing: 2,
       color: PdfColors.black,
@@ -87,6 +109,9 @@ class PdfExporter {
       );
     }
 
+    // Pre-process blocks for WGA automatic (CONT'D) when same character resumes after Action
+    final normalizedBlocks = _applyAutomaticContd(script.blocks);
+
     // 2. Script Body Pages (US Letter 8.5"x11", 1.5" left margin, 1.0" top/right/bottom)
     doc.addPage(
       pw.MultiPage(
@@ -123,11 +148,20 @@ class PdfExporter {
         },
         build: (context) {
           final widgets = <pw.Widget>[];
-          for (final b in script.blocks) {
+          for (var i = 0; i < normalizedBlocks.length; i++) {
+            final b = normalizedBlocks[i];
             final text = b.text.trim();
             if (text.isEmpty) continue;
 
-            widgets.add(_buildBlockWidget(b, baseStyle, boldStyle));
+            // Split long dialogue blocks (> 14 lines) with WGA (MORE) and CHARACTER (CONT'D)
+            if (b.type == BlockType.dialogue && text.length > 480) {
+              final prevSpeaker = _findPrecedingCharacter(normalizedBlocks, i);
+              widgets.addAll(
+                _buildSplitDialogueWidgets(b, prevSpeaker, baseStyle, boldStyle),
+              );
+            } else {
+              widgets.add(_buildBlockWidget(b, baseStyle, boldStyle));
+            }
           }
           return widgets;
         },
@@ -135,6 +169,100 @@ class PdfExporter {
     );
 
     return doc.save();
+  }
+
+  static List<ScriptBlock> _applyAutomaticContd(List<ScriptBlock> blocks) {
+    final result = <ScriptBlock>[];
+    String? lastSpeakerBase;
+    var hadActionSinceLastSpeech = false;
+
+    for (final b in blocks) {
+      if (b.type == BlockType.sceneHeading) {
+        lastSpeakerBase = null;
+        hadActionSinceLastSpeech = false;
+        result.add(b);
+      } else if (b.type == BlockType.action) {
+        if (b.text.trim().isNotEmpty) {
+          hadActionSinceLastSpeech = true;
+        }
+        result.add(b);
+      } else if (b.type == BlockType.character) {
+        final rawUpper = b.text.trim().toUpperCase();
+        final baseName = rawUpper
+            .replaceAll(RegExp(r"\s*\((V\.O\.|O\.S\.|O\.C\.|CONT'D)\)\s*$"), '')
+            .trim();
+        final alreadyTagged = rawUpper.contains('(CONT\'D)') ||
+            rawUpper.contains('(V.O.)') ||
+            rawUpper.contains('(O.S.)');
+
+        if (!alreadyTagged &&
+            lastSpeakerBase != null &&
+            baseName == lastSpeakerBase &&
+            hadActionSinceLastSpeech) {
+          result.add(b.copyWith(text: '$rawUpper (CONT\'D)'));
+        } else {
+          result.add(b);
+        }
+        lastSpeakerBase = baseName;
+        hadActionSinceLastSpeech = false;
+      } else {
+        result.add(b);
+      }
+    }
+    return result;
+  }
+
+  static String _findPrecedingCharacter(List<ScriptBlock> blocks, int index) {
+    for (var i = index - 1; i >= 0; i--) {
+      if (blocks[i].type == BlockType.character) {
+        return blocks[i]
+            .text
+            .trim()
+            .toUpperCase()
+            .replaceAll(RegExp(r"\s*\(CONT'D\)\s*$"), '');
+      }
+      if (blocks[i].type == BlockType.sceneHeading) break;
+    }
+    return 'CHARACTER';
+  }
+
+  static List<pw.Widget> _buildSplitDialogueWidgets(
+    ScriptBlock b,
+    String speaker,
+    pw.TextStyle baseStyle,
+    pw.TextStyle boldStyle,
+  ) {
+    final words = b.text.trim().split(RegExp(r'\s+'));
+    final mid = words.length ~/ 2;
+    final firstHalf = words.sublist(0, mid).join(' ');
+    final secondHalf = words.sublist(mid).join(' ');
+
+    return [
+      _buildBlockWidget(b.copyWith(text: firstHalf), baseStyle, boldStyle),
+      pw.Padding(
+        padding: const pw.EdgeInsets.only(left: 2.2 * PdfPageFormat.inch, bottom: 6),
+        child: pw.Text('(MORE)', style: baseStyle),
+      ),
+      pw.Padding(
+        padding: const pw.EdgeInsets.only(top: 6, left: 2.2 * PdfPageFormat.inch),
+        child: pw.Text('$speaker (CONT\'D)', style: boldStyle),
+      ),
+      _buildBlockWidget(b.copyWith(text: secondHalf), baseStyle, boldStyle),
+    ];
+  }
+
+  static ByteData? _loadLocalFont(String filename) {
+    for (final path in [
+      'assets/fonts/$filename',
+      '../app/assets/fonts/$filename',
+    ]) {
+      final file = File(path);
+      if (file.existsSync()) {
+        final bytes = file.readAsBytesSync();
+        return ByteData.sublistView(bytes);
+      }
+    }
+    return null;
   }
 
   static pw.Widget _buildBlockWidget(
