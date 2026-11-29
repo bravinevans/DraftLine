@@ -1,0 +1,8 @@
+.DS_Store
+.dart_tool/
+.packages
+build/
+**/build/
+**/.dart_tool/
+*.iml
+.idea/
