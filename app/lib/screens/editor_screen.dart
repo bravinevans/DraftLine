@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:screenplay_core/screenplay_core.dart';
 import '../services/monetization_service.dart';
+import 'bible_screen.dart';
 import 'export_screen.dart';
 
 class _UpperCaseTextFormatter extends TextInputFormatter {
@@ -804,6 +805,12 @@ class _EditorScreenState extends State<EditorScreen> {
             onSelected: (val) async {
               if (val == 'scenes') {
                 _scaffoldKey.currentState?.openEndDrawer();
+              } else if (val == 'bible') {
+                final synced = _syncScriptFromBlocks();
+                await Navigator.push<void>(
+                  context,
+                  MaterialPageRoute(builder: (_) => BibleScreen(script: synced)),
+                );
               } else if (val == 'find') {
                 await _showFindReplaceDialog();
               } else if (val == 'tag') {
@@ -835,6 +842,7 @@ class _EditorScreenState extends State<EditorScreen> {
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'scenes', child: Text('Scene Navigator')),
+              PopupMenuItem(value: 'bible', child: Text('Characters & Locations')),
               PopupMenuItem(value: 'find', child: Text('Find & Replace')),
               PopupMenuItem(value: 'tag', child: Text('Tag Line to Breakdown')),
               PopupMenuItem(value: 'breakdown', child: Text('Breakdown Report')),
