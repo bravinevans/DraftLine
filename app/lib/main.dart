@@ -1,13 +1,116 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:screenplay_core/screenplay_core.dart';
+import 'data/script_repository.dart';
+import 'screens/breakdown_screen.dart';
+import 'screens/corkboard_screen.dart';
+import 'screens/project_hub_screen.dart';
+import 'services/monetization_service.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const DraftLineApp());
 }
 
-class DraftLineApp extends StatelessWidget {
-  const DraftLineApp({super.key});
+class DraftLineApp extends StatefulWidget {
+  const DraftLineApp({
+    super.key,
+    this.repository,
+    this.monetization,
+  });
+
+  final ScriptRepository? repository;
+  final MonetizationService? monetization;
+
+  @override
+  State<DraftLineApp> createState() => _DraftLineAppState();
+}
+
+class _DraftLineAppState extends State<DraftLineApp> {
+  late final ScriptRepository _repository;
+  late final MonetizationService _monetization;
+
+  @override
+  void initState() {
+    super.initState();
+    _repository = widget.repository ?? ScriptRepository();
+    _monetization = widget.monetization ?? MonetizationService();
+    _monetization.init();
+  }
+
+  @override
+  void dispose() {
+    if (widget.monetization == null) {
+      _monetization.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<Screenplay?> _openProCorkboard(
+    BuildContext context,
+    Screenplay script,
+  ) async {
+    if (!_monetization.isPro) {
+      await _showProUpgradeSheet(context);
+      return null;
+    }
+    if (!context.mounted) return null;
+    final updated = await Navigator.push<Screenplay>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => CorkboardScreen(script: script),
+      ),
+    );
+    if (updated != null) {
+      await _repository.save(updated);
+    }
+    return updated;
+  }
+
+  Future<Screenplay?> _openProBreakdown(
+    BuildContext context,
+    Screenplay script,
+  ) async {
+    if (!_monetization.isPro) {
+      await _showProUpgradeSheet(context);
+      return null;
+    }
+    if (!context.mounted) return null;
+    final updated = await Navigator.push<Screenplay>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => BreakdownScreen(script: script),
+      ),
+    );
+    if (updated != null) {
+      await _repository.save(updated);
+    }
+    return updated;
+  }
+
+  Future<void> _showProUpgradeSheet(BuildContext context) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('DraftLine Pro Studio'),
+        content: const Text(
+          'Scene Index Cards (Corkboard), Script Breakdown Tagging, Final Draft (.fdx) Export, Custom PDF Watermarks, and Industry Revision Colors are included in Lifetime Pro.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Not Now'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _monetization.purchaseLifetimePro();
+            },
+            child: const Text('Unlock Lifetime Pro'),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,54 +142,12 @@ class DraftLineApp extends StatelessWidget {
         ),
       ),
       themeMode: ThemeMode.system,
-      home: const StudioBootScreen(),
-    );
-  }
-}
-
-class StudioBootScreen extends StatelessWidget {
-  const StudioBootScreen({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    const sampleBlock = ScriptBlock(
-      id: 'init-1',
-      type: BlockType.sceneHeading,
-      text: 'INT. STUDIO - NIGHT',
-    );
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'DraftLine',
-          style: TextStyle(fontWeight: FontWeight.w700, letterSpacing: -0.3),
-        ),
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'STUDIO ENGINE READY',
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 1.2,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              sampleBlock.text,
-              style: const TextStyle(
-                fontFamily: 'monospace',
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
+      home: Builder(
+        builder: (navContext) => ProjectHubScreen(
+          repository: _repository,
+          monetization: _monetization,
+          onOpenCorkboard: (s) => _openProCorkboard(navContext, s),
+          onOpenBreakdown: (s) => _openProBreakdown(navContext, s),
         ),
       ),
     );

@@ -40,14 +40,43 @@ class ScriptBlock {
     BlockType? type,
     String? text,
     RevisionColor? revision,
+    bool clearRevision = false,
     String? sceneNumber,
   }) {
     return ScriptBlock(
       id: id ?? this.id,
       type: type ?? this.type,
       text: text ?? this.text,
-      revision: revision ?? this.revision,
+      revision: clearRevision ? null : (revision ?? this.revision),
       sceneNumber: sceneNumber ?? this.sceneNumber,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type.name,
+        'text': text,
+        if (revision != null) 'revision': revision!.name,
+        if (sceneNumber != null) 'sceneNumber': sceneNumber,
+      };
+
+  factory ScriptBlock.fromJson(Map<String, dynamic> json) {
+    final typeName = json['type'] as String? ?? 'action';
+    final revName = json['revision'] as String?;
+    return ScriptBlock(
+      id: json['id'] as String? ?? 'b_${DateTime.now().microsecondsSinceEpoch}',
+      type: BlockType.values.firstWhere(
+        (e) => e.name == typeName,
+        orElse: () => BlockType.action,
+      ),
+      text: json['text'] as String? ?? '',
+      revision: revName == null
+          ? null
+          : RevisionColor.values.firstWhere(
+              (e) => e.name == revName,
+              orElse: () => RevisionColor.white,
+            ),
+      sceneNumber: json['sceneNumber'] as String?,
     );
   }
 }
