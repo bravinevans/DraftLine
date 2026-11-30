@@ -104,6 +104,22 @@ class _EditorScreenState extends State<EditorScreen> {
     _focusNodes[block.id] = node;
   }
 
+  /// Safely dispose removed controllers/focus nodes after the current frame finishes
+  /// so active TextFields never hit `_dependents.isEmpty` or disposed-controller assertions.
+  void _disposeControllersSafely(
+    List<TextEditingController> ctrls,
+    List<FocusNode> nodes,
+  ) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final c in ctrls) {
+        c.dispose();
+      }
+      for (final n in nodes) {
+        n.dispose();
+      }
+    });
+  }
+
   bool _requiresUppercase(BlockType type) {
     return type == BlockType.sceneHeading ||
         type == BlockType.character ||
@@ -167,13 +183,32 @@ class _EditorScreenState extends State<EditorScreen> {
   }
 
   void _restoreSnapshot(List<ScriptBlock> snapshot) {
+    final nextIds = snapshot.map((b) => b.id).toSet();
+    final staleCtrls = <TextEditingController>[];
+    final staleNodes = <FocusNode>[];
+
     setState(() {
+      final staleIds =
+          _controllers.keys.where((id) => !nextIds.contains(id)).toList();
+      for (final id in staleIds) {
+        final c = _controllers.remove(id);
+        final n = _focusNodes.remove(id);
+        if (c != null) staleCtrls.add(c);
+        if (n != null) staleNodes.add(n);
+      }
+
       _blocks = List<ScriptBlock>.from(snapshot);
       for (final b in _blocks) {
         if (!_controllers.containsKey(b.id)) {
           _registerBlock(b);
         } else {
-          _controllers[b.id]!.text = b.text;
+          final ctrl = _controllers[b.id]!;
+          if (ctrl.text != b.text) {
+            ctrl.value = TextEditingValue(
+              text: b.text,
+              selection: TextSelection.collapsed(offset: b.text.length),
+            );
+          }
         }
       }
       if (_blocks.isNotEmpty &&
@@ -181,6 +216,8 @@ class _EditorScreenState extends State<EditorScreen> {
         _focusedIdNotifier.value = _blocks.first.id;
       }
     });
+
+    _disposeControllersSafely(staleCtrls, staleNodes);
     _recomputePageStats();
     _scheduleSave();
   }
@@ -325,7 +362,7 @@ class _EditorScreenState extends State<EditorScreen> {
     });
     _scheduleSave();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNodes[newBlock.id]?.requestFocus();
+      if (mounted) _focusNodes[newBlock.id]?.requestFocus();
     });
   }
 
@@ -343,15 +380,21 @@ class _EditorScreenState extends State<EditorScreen> {
     _pushUndoSnapshot();
     final removed = _blocks[index];
     final prevIndex = (index - 1).clamp(0, _blocks.length - 2);
+    final removedCtrl = _controllers.remove(removed.id);
+    final removedNode = _focusNodes.remove(removed.id);
+
     setState(() {
       _blocks.removeAt(index);
-      _controllers.remove(removed.id)?.dispose();
-      _focusNodes.remove(removed.id)?.dispose();
       _focusedIdNotifier.value = _blocks[prevIndex].id;
     });
+
+    _disposeControllersSafely(
+      [if (removedCtrl != null) removedCtrl],
+      [if (removedNode != null) removedNode],
+    );
     _scheduleSave();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _focusNodes[_focusedIdNotifier.value]?.requestFocus();
+      if (mounted) _focusNodes[_focusedIdNotifier.value]?.requestFocus();
     });
   }
 
@@ -396,6 +439,7 @@ class _EditorScreenState extends State<EditorScreen> {
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text('Find & Replace'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -406,6 +450,7 @@ class _EditorScreenState extends State<EditorScreen> {
               decoration: const InputDecoration(
                 labelText: 'Find text',
                 border: OutlineInputBorder(),
+                isDense: true,
               ),
             ),
             const SizedBox(height: 10),
@@ -414,6 +459,7 @@ class _EditorScreenState extends State<EditorScreen> {
               decoration: const InputDecoration(
                 labelText: 'Replace with',
                 border: OutlineInputBorder(),
+                isDense: true,
               ),
             ),
           ],
@@ -451,8 +497,143 @@ class _EditorScreenState extends State<EditorScreen> {
         ],
       ),
     );
-    findCtrl.dispose();
-    replaceCtrl.dispose();
+    _disposeControllersSafely([findCtrl, replaceCtrl], const []);
+  }
+
+  Future<void> _showSnapshotsSheet() async {
+    if (!widget.monetization.isPro) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Draft Snapshots (Version History) is a DraftLine Pro feature.'),
+        ),
+      );
+      return;
+    }
+
+    final synced = _syncScriptFromBlocks();
+    final labelCtrl = TextEditingController(
+      text: 'Draft v${synced.snapshots.length + 1}',
+    );
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final snapshots = _script.snapshots;
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  16 + MediaQuery.viewInsetsOf(ctx).bottom,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'DRAFT SNAPSHOTS (VERSION HISTORY)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: 1.0,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: labelCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Snapshot label',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: () async {
+                            final current = _syncScriptFromBlocks();
+                            final snap = ScriptSnapshot(
+                              id: 'snap_${DateTime.now().microsecondsSinceEpoch}',
+                              label: labelCtrl.text.trim().isEmpty
+                                  ? 'Snapshot ${current.snapshots.length + 1}'
+                                  : labelCtrl.text.trim(),
+                              createdAt: DateTime.now(),
+                              blocks: List<ScriptBlock>.from(current.blocks),
+                            );
+                            final updated = current.copyWith(
+                              snapshots: [snap, ...current.snapshots],
+                            );
+                            setState(() => _script = updated);
+                            setSheetState(() {});
+                            await widget.onSave(updated);
+                          },
+                          child: const Text('Save'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (snapshots.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 16),
+                        child: Text(
+                          'No snapshots saved yet. Save one before major scene rewrites.',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 220),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: snapshots.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1),
+                          itemBuilder: (_, idx) {
+                            final s = snapshots[idx];
+                            final timeStr =
+                                '${s.createdAt.hour.toString().padLeft(2, '0')}:${s.createdAt.minute.toString().padLeft(2, '0')}';
+                            return ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                s.label,
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                              subtitle: Text(
+                                '${s.blocks.length} blocks • Saved at $timeStr',
+                              ),
+                              trailing: OutlinedButton(
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  _pushUndoSnapshot();
+                                  _restoreSnapshot(s.blocks);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Restored "${s.label}".'),
+                                    ),
+                                  );
+                                },
+                                child: const Text('Restore'),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    _disposeControllersSafely([labelCtrl], const []);
   }
 
   Future<void> _quickTagActiveBlockToBreakdown() async {
@@ -488,6 +669,7 @@ class _EditorScreenState extends State<EditorScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
+          scrollable: true,
           title: const Text('Tag to Script Breakdown'),
           content: Column(
             mainAxisSize: MainAxisSize.min,
@@ -497,6 +679,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 decoration: const InputDecoration(
                   labelText: 'Department',
                   border: OutlineInputBorder(),
+                  isDense: true,
                 ),
                 items: BreakdownCategory.values
                     .map((c) => DropdownMenuItem(value: c, child: Text(c.displayName)))
@@ -511,6 +694,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 decoration: const InputDecoration(
                   labelText: 'Element',
                   border: OutlineInputBorder(),
+                  isDense: true,
                 ),
               ),
             ],
@@ -552,7 +736,7 @@ class _EditorScreenState extends State<EditorScreen> {
         );
       }
     }
-    labelCtrl.dispose();
+    _disposeControllersSafely([labelCtrl], const []);
   }
 
   void _pickRevisionColor() {
@@ -637,6 +821,7 @@ class _EditorScreenState extends State<EditorScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     final sceneHeadings = <(int, ScriptBlock)>[];
     for (var i = 0; i < _blocks.length; i++) {
       if (_blocks[i].type == BlockType.sceneHeading) {
@@ -722,18 +907,7 @@ class _EditorScreenState extends State<EditorScreen> {
                 final synced = _syncScriptFromBlocks();
                 final updated = await widget.onOpenCorkboard!(synced);
                 if (updated != null && mounted) {
-                  setState(() {
-                    _script = updated;
-                    _blocks = List<ScriptBlock>.from(updated.blocks);
-                    for (final b in _blocks) {
-                      if (!_controllers.containsKey(b.id)) {
-                        _registerBlock(b);
-                      } else {
-                        _controllers[b.id]!.text = b.text;
-                      }
-                    }
-                  });
-                  _recomputePageStats();
+                  _restoreSnapshot(updated.blocks);
                 }
               },
             ),
@@ -741,6 +915,8 @@ class _EditorScreenState extends State<EditorScreen> {
             onSelected: (val) async {
               if (val == 'scenes') {
                 _scaffoldKey.currentState?.openEndDrawer();
+              } else if (val == 'snapshots') {
+                await _showSnapshotsSheet();
               } else if (val == 'bible') {
                 final synced = _syncScriptFromBlocks();
                 await Navigator.push<void>(
@@ -778,6 +954,7 @@ class _EditorScreenState extends State<EditorScreen> {
             },
             itemBuilder: (_) => const [
               PopupMenuItem(value: 'scenes', child: Text('Scene Navigator')),
+              PopupMenuItem(value: 'snapshots', child: Text('Draft Snapshots (Pro)')),
               PopupMenuItem(value: 'bible', child: Text('Characters & Locations')),
               PopupMenuItem(value: 'find', child: Text('Find & Replace')),
               PopupMenuItem(value: 'tag', child: Text('Tag Line to Breakdown')),
@@ -791,63 +968,63 @@ class _EditorScreenState extends State<EditorScreen> {
       body: Column(
         children: [
           Divider(height: 1, color: cs.outline),
-          // Tier 2 Studio Subheader: Script Title + Live Page Count & Save Indicator
-          Container(
-            width: double.infinity,
-            color: cs.surface,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: ValueListenableBuilder<String>(
-              valueListenable: _pageStatsNotifier,
-              builder: (context, stats, _) {
-                return ValueListenableBuilder<bool>(
-                  valueListenable: _savingNotifier,
-                  builder: (context, isSaving, _) {
-                    return Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _script.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontFamily: 'CourierPrime',
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w700,
+          if (!keyboardOpen) ...[
+            Container(
+              width: double.infinity,
+              color: cs.surface,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+              child: ValueListenableBuilder<String>(
+                valueListenable: _pageStatsNotifier,
+                builder: (context, stats, _) {
+                  return ValueListenableBuilder<bool>(
+                    valueListenable: _savingNotifier,
+                    builder: (context, isSaving, _) {
+                      return Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  _script.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontFamily: 'CourierPrime',
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
-                              ),
-                              Text(
-                                '$stats • ${isSaving ? 'Saving...' : 'Saved offline'}',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: cs.onSurface.withValues(alpha: 0.6),
+                                Text(
+                                  '$stats • ${isSaving ? 'Saving...' : 'Saved offline'}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: cs.onSurface.withValues(alpha: 0.6),
+                                  ),
                                 ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
-                        IconButton(
-                          tooltip: 'Scene Navigator',
-                          icon: const Icon(Icons.bookmark_border, size: 20),
-                          padding: EdgeInsets.zero,
-                          constraints: const BoxConstraints(),
-                          onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
-                        ),
-                      ],
-                    );
-                  },
-                );
-              },
+                          IconButton(
+                            tooltip: 'Scene Navigator',
+                            icon: const Icon(Icons.bookmark_border, size: 20),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints(),
+                            onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+                          ),
+                        ],
+                      );
+                    },
+                  );
+                },
+              ),
             ),
-          ),
-          Divider(height: 1, color: cs.outline),
-          // Floating Tactile Paper Sheet Card on Studio Desk
+            Divider(height: 1, color: cs.outline),
+          ],
           Expanded(
             child: Container(
-              margin: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+              margin: EdgeInsets.fromLTRB(12, keyboardOpen ? 6 : 12, 12, 6),
               decoration: BoxDecoration(
                 color: cs.surface,
                 borderRadius: BorderRadius.circular(10),
@@ -867,12 +1044,12 @@ class _EditorScreenState extends State<EditorScreen> {
                   builder: (context, focusedId, _) {
                     return ListView.builder(
                       controller: _scrollController,
-                      padding: const EdgeInsets.fromLTRB(16, 20, 10, 48),
+                      padding: const EdgeInsets.fromLTRB(16, 16, 10, 36),
                       itemCount: _blocks.length + 1,
                       itemBuilder: (context, index) {
                         if (index == _blocks.length) {
                           return Padding(
-                            padding: const EdgeInsets.only(top: 20),
+                            padding: const EdgeInsets.only(top: 16),
                             child: OutlinedButton.icon(
                               onPressed: () => _insertSmartNextBlock(_blocks.length - 1),
                               icon: const Icon(Icons.add, size: 17),
@@ -885,11 +1062,16 @@ class _EditorScreenState extends State<EditorScreen> {
                         }
 
                         final block = _blocks[index];
+                        final ctrl = _controllers[block.id];
+                        final node = _focusNodes[block.id];
+                        if (ctrl == null || node == null) {
+                          return const SizedBox.shrink();
+                        }
                         return _ScreenplayBlockRow(
                           key: ValueKey(block.id),
                           block: block,
-                          controller: _controllers[block.id]!,
-                          focusNode: _focusNodes[block.id]!,
+                          controller: ctrl,
+                          focusNode: node,
                           isFocused: block.id == focusedId,
                           enforceUppercase: _requiresUppercase(block.type),
                           revisionColor: _revisionIndicatorColor(
@@ -924,14 +1106,14 @@ class _EditorScreenState extends State<EditorScreen> {
 
               if (suggestions.isEmpty) return const SizedBox.shrink();
               return Container(
-                height: 38,
+                height: 36,
                 decoration: BoxDecoration(
                   color: cs.surface,
                   border: Border(top: BorderSide(color: cs.outline)),
                 ),
                 child: ListView.separated(
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
                   itemCount: suggestions.length,
                   separatorBuilder: (_, __) => const SizedBox(width: 6),
                   itemBuilder: (_, i) {
@@ -940,7 +1122,7 @@ class _EditorScreenState extends State<EditorScreen> {
                         suggestions[i],
                         style: const TextStyle(
                           fontFamily: 'CourierPrime',
-                          fontSize: 11.5,
+                          fontSize: 11,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -953,7 +1135,6 @@ class _EditorScreenState extends State<EditorScreen> {
               );
             },
           ),
-          // Minimal Icon + Label Studio Element Toolbar
           SafeArea(
             top: false,
             child: ValueListenableBuilder<String?>(
@@ -961,7 +1142,10 @@ class _EditorScreenState extends State<EditorScreen> {
               builder: (context, _, __) {
                 final active = _activeBlock;
                 return Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: keyboardOpen ? 4 : 6,
+                  ),
                   decoration: BoxDecoration(
                     color: cs.surface,
                     border: Border(top: BorderSide(color: cs.outline)),
@@ -971,36 +1155,42 @@ class _EditorScreenState extends State<EditorScreen> {
                       _ElementButton(
                         icon: Icons.movie_creation_outlined,
                         label: 'SCENE',
+                        compact: keyboardOpen,
                         selected: active?.type == BlockType.sceneHeading,
                         onTap: () => _setFocusedBlockType(BlockType.sceneHeading),
                       ),
                       _ElementButton(
                         icon: Icons.notes,
                         label: 'ACTION',
+                        compact: keyboardOpen,
                         selected: active?.type == BlockType.action,
                         onTap: () => _setFocusedBlockType(BlockType.action),
                       ),
                       _ElementButton(
                         icon: Icons.person_outline,
                         label: 'CHAR',
+                        compact: keyboardOpen,
                         selected: active?.type == BlockType.character,
                         onTap: () => _setFocusedBlockType(BlockType.character),
                       ),
                       _ElementButton(
                         icon: Icons.format_quote_outlined,
                         label: 'PAR',
+                        compact: keyboardOpen,
                         selected: active?.type == BlockType.parenthetical,
                         onTap: () => _setFocusedBlockType(BlockType.parenthetical),
                       ),
                       _ElementButton(
                         icon: Icons.chat_bubble_outline,
                         label: 'DIAL',
+                        compact: keyboardOpen,
                         selected: active?.type == BlockType.dialogue,
                         onTap: () => _setFocusedBlockType(BlockType.dialogue),
                       ),
                       _ElementButton(
                         icon: Icons.keyboard_tab,
                         label: 'TRANS',
+                        compact: keyboardOpen,
                         selected: active?.type == BlockType.transition,
                         onTap: () => _setFocusedBlockType(BlockType.transition),
                       ),
@@ -1179,12 +1369,14 @@ class _ElementButton extends StatelessWidget {
   const _ElementButton({
     required this.icon,
     required this.label,
+    required this.compact,
     required this.selected,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
+  final bool compact;
   final bool selected;
   final VoidCallback onTap;
 
@@ -1197,7 +1389,7 @@ class _ElementButton extends StatelessWidget {
         onTap: onTap,
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 2),
-          padding: const EdgeInsets.symmetric(vertical: 6),
+          padding: EdgeInsets.symmetric(vertical: compact ? 5 : 6),
           decoration: BoxDecoration(
             color: selected ? cs.primary : Colors.transparent,
             borderRadius: BorderRadius.circular(7),
@@ -1208,13 +1400,15 @@ class _ElementButton extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 15, color: fg),
-              const SizedBox(height: 2),
+              if (!compact) ...[
+                Icon(icon, size: 15, color: fg),
+                const SizedBox(height: 2),
+              ],
               Text(
                 label,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 9,
+                  fontSize: 9.5,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.3,
                   color: fg,

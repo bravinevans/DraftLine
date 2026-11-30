@@ -53,6 +53,40 @@ class TitlePageMeta {
   }
 }
 
+class ScriptSnapshot {
+  const ScriptSnapshot({
+    required this.id,
+    required this.label,
+    required this.createdAt,
+    required this.blocks,
+  });
+
+  final String id;
+  final String label;
+  final DateTime createdAt;
+  final List<ScriptBlock> blocks;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'label': label,
+        'createdAt': createdAt.toIso8601String(),
+        'blocks': blocks.map((b) => b.toJson()).toList(),
+      };
+
+  factory ScriptSnapshot.fromJson(Map<String, dynamic> json) {
+    final rawBlocks = json['blocks'] as List<dynamic>? ?? const [];
+    return ScriptSnapshot(
+      id: json['id'] as String? ?? 'snap_${DateTime.now().millisecondsSinceEpoch}',
+      label: json['label'] as String? ?? 'Draft Snapshot',
+      createdAt: DateTime.tryParse(json['createdAt'] as String? ?? '') ??
+          DateTime.now(),
+      blocks: rawBlocks
+          .map((e) => ScriptBlock.fromJson(e as Map<String, dynamic>))
+          .toList(),
+    );
+  }
+}
+
 class Screenplay {
   const Screenplay({
     required this.id,
@@ -62,6 +96,7 @@ class Screenplay {
     this.breakdownTags = const [],
     this.activeRevision = RevisionColor.white,
     required this.updatedAt,
+    this.snapshots = const [],
   });
 
   final String id;
@@ -71,6 +106,7 @@ class Screenplay {
   final List<BreakdownTag> breakdownTags;
   final RevisionColor activeRevision;
   final DateTime updatedAt;
+  final List<ScriptSnapshot> snapshots;
 
   String get title => titlePage.title;
 
@@ -108,6 +144,7 @@ class Screenplay {
     List<BreakdownTag>? breakdownTags,
     RevisionColor? activeRevision,
     DateTime? updatedAt,
+    List<ScriptSnapshot>? snapshots,
   }) {
     return Screenplay(
       id: id ?? this.id,
@@ -117,6 +154,7 @@ class Screenplay {
       breakdownTags: breakdownTags ?? this.breakdownTags,
       activeRevision: activeRevision ?? this.activeRevision,
       updatedAt: updatedAt ?? this.updatedAt,
+      snapshots: snapshots ?? this.snapshots,
     );
   }
 
@@ -128,6 +166,7 @@ class Screenplay {
         'breakdownTags': breakdownTags.map((t) => t.toJson()).toList(),
         'activeRevision': activeRevision.name,
         'updatedAt': updatedAt.toIso8601String(),
+        'snapshots': snapshots.map((s) => s.toJson()).toList(),
       });
 
   factory Screenplay.fromJsonString(String raw) {
@@ -135,6 +174,7 @@ class Screenplay {
     final rawMeta = map['sceneMeta'] as Map<String, dynamic>? ?? {};
     final revName = map['activeRevision'] as String? ?? 'white';
     return Screenplay(
+      snapshots: (map['snapshots'] as List<dynamic>? ?? const []).map((e) => ScriptSnapshot.fromJson(e as Map<String, dynamic>)).toList(),
       id: map['id'] as String? ?? 'script_${DateTime.now().millisecondsSinceEpoch}',
       titlePage: TitlePageMeta.fromJson(
         map['titlePage'] as Map<String, dynamic>? ?? const {},
