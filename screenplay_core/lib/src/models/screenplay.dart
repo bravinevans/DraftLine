@@ -97,6 +97,7 @@ class Screenplay {
     this.activeRevision = RevisionColor.white,
     required this.updatedAt,
     this.snapshots = const [],
+    this.scenesLocked = false,
   });
 
   final String id;
@@ -107,6 +108,7 @@ class Screenplay {
   final RevisionColor activeRevision;
   final DateTime updatedAt;
   final List<ScriptSnapshot> snapshots;
+  final bool scenesLocked;
 
   String get title => titlePage.title;
 
@@ -145,6 +147,7 @@ class Screenplay {
     RevisionColor? activeRevision,
     DateTime? updatedAt,
     List<ScriptSnapshot>? snapshots,
+    bool? scenesLocked,
   }) {
     return Screenplay(
       id: id ?? this.id,
@@ -155,6 +158,7 @@ class Screenplay {
       activeRevision: activeRevision ?? this.activeRevision,
       updatedAt: updatedAt ?? this.updatedAt,
       snapshots: snapshots ?? this.snapshots,
+      scenesLocked: scenesLocked ?? this.scenesLocked,
     );
   }
 
@@ -167,6 +171,7 @@ class Screenplay {
         'activeRevision': activeRevision.name,
         'updatedAt': updatedAt.toIso8601String(),
         'snapshots': snapshots.map((s) => s.toJson()).toList(),
+        'scenesLocked': scenesLocked,
       });
 
   factory Screenplay.fromJsonString(String raw) {
@@ -175,6 +180,7 @@ class Screenplay {
     final revName = map['activeRevision'] as String? ?? 'white';
     return Screenplay(
       snapshots: (map['snapshots'] as List<dynamic>? ?? const []).map((e) => ScriptSnapshot.fromJson(e as Map<String, dynamic>)).toList(),
+      scenesLocked: (map['scenesLocked'] as bool?) ?? false,
       id: map['id'] as String? ?? 'script_${DateTime.now().millisecondsSinceEpoch}',
       titlePage: TitlePageMeta.fromJson(
         map['titlePage'] as Map<String, dynamic>? ?? const {},

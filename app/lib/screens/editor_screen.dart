@@ -50,6 +50,7 @@ class _EditorScreenState extends State<EditorScreen> {
   final ValueNotifier<String> _pageStatsNotifier = ValueNotifier<String>('1/8 pg');
 
   final List<List<ScriptBlock>> _undoStack = [];
+  bool _focusMode = false;
   final List<List<ScriptBlock>> _redoStack = [];
   Timer? _debounce;
 
@@ -240,13 +241,29 @@ class _EditorScreenState extends State<EditorScreen> {
 
   Screenplay _syncScriptFromBlocks() {
     var sceneNum = 0;
+    String lastLockedBase = '0';
+    var subIndex = 0;
     final normalized = <ScriptBlock>[];
     for (final b in _blocks) {
       final rawText = _controllers[b.id]?.text ?? b.text;
       final text = _requiresUppercase(b.type) ? rawText.toUpperCase() : rawText;
       if (b.type == BlockType.sceneHeading) {
         sceneNum++;
-        normalized.add(b.copyWith(text: text, sceneNumber: '$sceneNum'));
+        if (_script.scenesLocked) {
+          final existing = b.sceneNumber?.trim() ?? '';
+          if (existing.isNotEmpty) {
+            lastLockedBase = existing.replaceAll(RegExp(r'[A-Z]+$'), '');
+            subIndex = 0;
+            normalized.add(b.copyWith(text: text, sceneNumber: existing));
+          } else {
+            subIndex++;
+            final suffix = String.fromCharCode(64 + subIndex.clamp(1, 26));
+            final abNum = '${lastLockedBase == '0' ? '1' : lastLockedBase}$suffix';
+            normalized.add(b.copyWith(text: text, sceneNumber: abNum));
+          }
+        } else {
+          normalized.add(b.copyWith(text: text, sceneNumber: '$sceneNum'));
+        }
       } else {
         normalized.add(b.copyWith(text: text));
       }
@@ -430,6 +447,65 @@ class _EditorScreenState extends State<EditorScreen> {
     if (idx != -1) {
       _updateBlockAt(idx, text: nextText);
     }
+  }
+
+  Future<void> _showSmartPasteDialog() async {
+    if (!widget.monetization.isPro) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Smart Auto-Format Paste is a DraftLine Pro feature.'),
+        ),
+      );
+      return;
+    }
+    final pasteCtrl = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('Smart Auto-Format Paste'),
+        content: TextField(
+          controller: pasteCtrl,
+          maxLines: 8,
+          autofocus: true,
+          decoration: const InputDecoration(
+            hintText: 'Paste raw scene text from Notes, WhatsApp, or Docs...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final raw = pasteCtrl.text.trim();
+              if (raw.isEmpty) return;
+              final parsed = FountainCodec.decode(raw, id: 'tmp_paste');
+              if (parsed.blocks.isNotEmpty) {
+                _pushUndoSnapshot();
+                final now = DateTime.now().microsecondsSinceEpoch;
+                final stamped = <ScriptBlock>[];
+                for (var i = 0; i < parsed.blocks.length; i++) {
+                  final b = parsed.blocks[i].copyWith(id: 'blk_p_${now}_$i');
+                  _registerBlock(b);
+                  stamped.add(b);
+                }
+                setState(() {
+                  _blocks.addAll(stamped);
+                  _focusedIdNotifier.value = stamped.last.id;
+                });
+                _scheduleSave();
+              }
+              Navigator.pop(ctx);
+            },
+            child: const Text('Auto-Format & Insert'),
+          ),
+        ],
+      ),
+    );
+    _disposeControllersSafely([pasteCtrl], const []);
   }
 
   Future<void> _showFindReplaceDialog() async {
@@ -890,6 +966,14 @@ class _EditorScreenState extends State<EditorScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: _focusMode ? 'Exit Focus Mode' : 'Focus Mode',
+            icon: Icon(
+              _focusMode ? Icons.fullscreen_exit : Icons.fullscreen,
+              size: 20,
+            ),
+            onPressed: () => setState(() => _focusMode = !_focusMode),
+          ),
+          IconButton(
             tooltip: 'Undo',
             icon: const Icon(Icons.undo, size: 19),
             onPressed: _undoStack.isEmpty ? null : _undo,
@@ -943,6 +1027,33 @@ class _EditorScreenState extends State<EditorScreen> {
                   context,
                   MaterialPageRoute(builder: (_) => BibleScreen(script: synced)),
                 );
+              } else if (val == 'smart_paste') {
+                await _showSmartPasteDialog();
+              } else if (val == 'lock_scenes') {
+                if (!widget.monetization.isPro) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Scene Locking (A/B numbering) is a DraftLine Pro feature.'),
+                    ),
+                  );
+                  return;
+                }
+                final synced = _syncScriptFromBlocks();
+                final nextLocked = !synced.scenesLocked;
+                setState(() {
+                  _script = synced.copyWith(scenesLocked: nextLocked);
+                });
+                final messenger = ScaffoldMessenger.of(context);
+                await widget.onSave(_script);
+                messenger.showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      nextLocked
+                          ? 'Scene numbers locked (new scenes use 4A, 4B).'
+                          : 'Scene numbers unlocked.',
+                    ),
+                  ),
+                );
               } else if (val == 'find') {
                 await _showFindReplaceDialog();
               } else if (val == 'tag') {
@@ -976,6 +1087,8 @@ class _EditorScreenState extends State<EditorScreen> {
               PopupMenuItem(value: 'scenes', child: Text('Scene Navigator')),
               PopupMenuItem(value: 'snapshots', child: Text('Draft Snapshots (Pro)')),
               PopupMenuItem(value: 'bible', child: Text('Characters & Locations')),
+              PopupMenuItem(value: 'smart_paste', child: Text('Smart Auto-Format Paste (Pro)')),
+              PopupMenuItem(value: 'lock_scenes', child: Text('Lock Scene Numbers A/B (Pro)')),
               PopupMenuItem(value: 'find', child: Text('Find & Replace')),
               PopupMenuItem(value: 'tag', child: Text('Tag Line to Breakdown')),
               PopupMenuItem(value: 'breakdown', child: Text('Breakdown Report')),
@@ -988,7 +1101,7 @@ class _EditorScreenState extends State<EditorScreen> {
       body: Column(
         children: [
           Divider(height: 1, color: cs.outline),
-          if (!keyboardOpen) ...[
+          if (!keyboardOpen && !_focusMode) ...[
             Container(
               width: double.infinity,
               color: cs.surface,

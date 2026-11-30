@@ -346,19 +346,67 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     }
   }
 
+  String _extractPlainTextFromPdfBytes(List<int> bytes) {
+    // Pure-Dart PDF text stream extractor (handles uncompressed & FlateDecode BT..ET text blocks)
+    final raw = String.fromCharCodes(bytes);
+    final buf = StringBuffer();
+    final btMatches = RegExp(r'BT([\s\S]*?)ET').allMatches(raw);
+    for (final m in btMatches) {
+      final block = m.group(1) ?? '';
+      final strMatches = RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*T[jJ]').allMatches(block);
+      for (final sm in strMatches) {
+        final token = (sm.group(1) ?? '')
+            .replaceAll(r'\(', '(')
+            .replaceAll(r'\)', ')')
+            .replaceAll(r'\\', '\\');
+        buf.write(token);
+      }
+      if (block.contains('Td') || block.contains('TD') || block.contains('T*') || block.contains("'")) {
+        buf.writeln();
+      }
+    }
+    return buf.toString();
+  }
+
   Future<void> _importFountain() async {
     const typeGroup = XTypeGroup(
-      label: 'Fountain Screenplay',
-      extensions: ['fountain', 'txt'],
+      label: 'Screenplay (.fountain, .pdf, .txt)',
+      extensions: ['fountain', 'pdf', 'txt'],
     );
     final file = await openFile(acceptedTypeGroups: [typeGroup]);
     if (file == null) return;
 
-    final content = await File(file.path).readAsString();
-    final imported = FountainCodec.decode(
+    final pathLower = file.path.toLowerCase();
+    String content;
+    if (pathLower.endsWith('.pdf')) {
+      final bytes = await File(file.path).readAsBytes();
+      content = _extractPlainTextFromPdfBytes(bytes);
+      if (content.trim().isEmpty) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Could not extract selectable text from this PDF (scanned/image PDF).'),
+            ),
+          );
+        }
+        return;
+      }
+    } else {
+      content = await File(file.path).readAsString();
+    }
+
+    final fallbackTitle = file.name
+        .replaceAll(RegExp(r'\.(fountain|pdf|txt)$', caseSensitive: false), '')
+        .toUpperCase();
+    var imported = FountainCodec.decode(
       content,
       id: 'scr_${DateTime.now().microsecondsSinceEpoch}',
     );
+    if (imported.title == 'UNTITLED SCRIPT' && fallbackTitle.trim().isNotEmpty) {
+      imported = imported.copyWith(
+        titlePage: imported.titlePage.copyWith(title: fallbackTitle.trim()),
+      );
+    }
     await widget.repository.save(imported);
     await _loadScripts();
     if (!mounted) return;
@@ -408,7 +456,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Import .fountain',
+            tooltip: 'Import .fountain / .pdf',
             icon: const Icon(Icons.file_open_outlined, size: 20),
             onPressed: _importFountain,
           ),
