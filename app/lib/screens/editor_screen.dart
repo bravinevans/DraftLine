@@ -899,6 +899,26 @@ class _EditorScreenState extends State<EditorScreen> {
             icon: const Icon(Icons.redo, size: 19),
             onPressed: _redoStack.isEmpty ? null : _redo,
           ),
+          IconButton(
+            tooltip: 'Export PDF / Fountain / FDX',
+            icon: const Icon(Icons.ios_share, size: 19),
+            onPressed: () async {
+              final synced = _syncScriptFromBlocks();
+              await Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ExportScreen(
+                    script: synced,
+                    monetization: widget.monetization,
+                    onScriptUpdated: (updated) {
+                      setState(() => _script = updated);
+                      widget.onSave(updated);
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
           if (widget.onOpenCorkboard != null)
             IconButton(
               tooltip: 'Beat Board',
@@ -1039,34 +1059,34 @@ class _EditorScreenState extends State<EditorScreen> {
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: ValueListenableBuilder<String?>(
-                  valueListenable: _focusedIdNotifier,
-                  builder: (context, focusedId, _) {
-                    return ListView.builder(
-                      controller: _scrollController,
-                      padding: const EdgeInsets.fromLTRB(16, 16, 10, 36),
-                      itemCount: _blocks.length + 1,
-                      itemBuilder: (context, index) {
-                        if (index == _blocks.length) {
-                          return Padding(
-                            padding: const EdgeInsets.only(top: 16),
-                            child: OutlinedButton.icon(
-                              onPressed: () => _insertSmartNextBlock(_blocks.length - 1),
-                              icon: const Icon(Icons.add, size: 17),
-                              label: const Text(
-                                'New Line / Next Element',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                              ),
-                            ),
-                          );
-                        }
+                child: ListView.builder(
+                  controller: _scrollController,
+                  padding: const EdgeInsets.fromLTRB(16, 16, 10, 36),
+                  itemCount: _blocks.length + 1,
+                  itemBuilder: (context, index) {
+                    if (index == _blocks.length) {
+                      return Padding(
+                        padding: const EdgeInsets.only(top: 16),
+                        child: OutlinedButton.icon(
+                          onPressed: () => _insertSmartNextBlock(_blocks.length - 1),
+                          icon: const Icon(Icons.add, size: 17),
+                          label: const Text(
+                            'New Line / Next Element',
+                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      );
+                    }
 
-                        final block = _blocks[index];
-                        final ctrl = _controllers[block.id];
-                        final node = _focusNodes[block.id];
-                        if (ctrl == null || node == null) {
-                          return const SizedBox.shrink();
-                        }
+                    final block = _blocks[index];
+                    final ctrl = _controllers[block.id];
+                    final node = _focusNodes[block.id];
+                    if (ctrl == null || node == null) {
+                      return const SizedBox.shrink();
+                    }
+                    return ValueListenableBuilder<String?>(
+                      valueListenable: _focusedIdNotifier,
+                      builder: (context, focusedId, _) {
                         return _ScreenplayBlockRow(
                           key: ValueKey(block.id),
                           block: block,
