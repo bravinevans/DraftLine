@@ -965,14 +965,12 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
         ),
         actions: [
-          IconButton(
-            tooltip: _focusMode ? 'Exit Focus Mode' : 'Focus Mode',
-            icon: Icon(
-              _focusMode ? Icons.fullscreen_exit : Icons.fullscreen,
-              size: 20,
+          if (_focusMode)
+            IconButton(
+              tooltip: 'Exit Focus Mode',
+              icon: const Icon(Icons.fullscreen_exit, size: 20),
+              onPressed: () => setState(() => _focusMode = false),
             ),
-            onPressed: () => setState(() => _focusMode = !_focusMode),
-          ),
           IconButton(
             tooltip: 'Undo',
             icon: const Icon(Icons.undo, size: 19),
@@ -1139,12 +1137,25 @@ class _EditorScreenState extends State<EditorScreen> {
                               ],
                             ),
                           ),
-                          IconButton(
-                            tooltip: 'Scene Navigator',
-                            icon: const Icon(Icons.bookmark_border, size: 20),
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints(),
-                            onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Focus Mode',
+                                icon: const Icon(Icons.fullscreen, size: 20),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                onPressed: () => setState(() => _focusMode = true),
+                              ),
+                              const SizedBox(width: 12),
+                              IconButton(
+                                tooltip: 'Scene Navigator',
+                                icon: const Icon(Icons.bookmark_border, size: 20),
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                onPressed: () => _scaffoldKey.currentState?.openEndDrawer(),
+                              ),
+                            ],
                           ),
                         ],
                       );

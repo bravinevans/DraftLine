@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
@@ -11,13 +12,81 @@ class MonetizationService extends ChangeNotifier {
   static const String _testRewardedAdUnitId =
       'ca-app-pub-3940256099942544/5224354917';
 
-  bool _isPro = false;
+  bool _isLifetimePro = false;
+  DateTime? _previewUntil;
+
+  bool get isLifetimePro => _isLifetimePro;
+
+  bool get isPreviewActive {
+    if (_isLifetimePro || _previewUntil == null) return false;
+    return DateTime.now().isBefore(_previewUntil!);
+  }
+
+  bool get _isPro => _isLifetimePro || isPreviewActive;
+
+  String get previewRemainingLabel {
+    if (!isPreviewActive) return '';
+    final diff = _previewUntil!.difference(DateTime.now());
+    final mins = diff.inMinutes.clamp(1, 15);
+    return '$mins min left';
+  }
+
+  Future<File?> _proStateFile() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      return File('${dir.path}/draftline_pro_state.json');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveProState() async {
+    final file = await _proStateFile();
+    if (file == null) return;
+    try {
+      await file.writeAsString(jsonEncode({
+        'isLifetimePro': _isLifetimePro,
+        'previewUntilMs': _previewUntil?.millisecondsSinceEpoch,
+      }));
+    } catch (_) {}
+  }
+
+  Future<void> _loadProState() async {
+    final file = await _proStateFile();
+    if (file == null) return;
+    try {
+      if (await file.exists()) {
+        final map = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+        _isLifetimePro = (map['isLifetimePro'] as bool?) ?? false;
+        final untilMs = map['previewUntilMs'] as int?;
+        if (untilMs != null) {
+          final dt = DateTime.fromMillisecondsSinceEpoch(untilMs);
+          if (DateTime.now().isBefore(dt)) {
+            _previewUntil = dt;
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<void> startPreview({Duration duration = const Duration(minutes: 15)}) async {
+    _previewUntil = DateTime.now().add(duration);
+    await _saveProState();
+    notifyListeners();
+  }
+
+  Future<void> endPreview() async {
+    _previewUntil = null;
+    await _saveProState();
+    notifyListeners();
+  }
   bool get isPro => _isPro;
 
   bool _adsInitialized = false;
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
 
   Future<void> init() async {
+    await _loadProState();
     await _loadProFlag();
     try {
       if (!kIsWeb && Platform.isAndroid) {
@@ -50,19 +119,16 @@ class MonetizationService extends ChangeNotifier {
     try {
       final file = await _flagFile();
       if (await file.exists()) {
-        _isPro = true;
+        _isLifetimePro = true;
+    _previewUntil = null;
+    _saveProState();
         notifyListeners();
       }
     } catch (_) {}
   }
 
   Future<void> unlockPro() async {
-    _isPro = true;
-    notifyListeners();
-    try {
-      final file = await _flagFile();
-      await file.writeAsString('unlocked');
-    } catch (_) {}
+    await startPreview();
   }
 
   Future<bool> purchaseLifetimePro() async {

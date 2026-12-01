@@ -1,50 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:screenplay_core/screenplay_core.dart';
+import 'package:path_provider/path_provider.dart';
 import '../data/script_repository.dart';
 import '../services/monetization_service.dart';
 import 'editor_screen.dart';
-
-class _SprocketKeyMark extends StatelessWidget {
-  const _SprocketKeyMark();
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      width: 30,
-      height: 30,
-      decoration: BoxDecoration(
-        color: const Color(0xFF18181B),
-        borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: cs.outline, width: 1),
-      ),
-      child: Center(
-        child: Container(
-          width: 20,
-          height: 20,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: const Color(0xFF111215),
-            border: Border.all(color: const Color(0xFFD4C5A1), width: 1.5),
-          ),
-          alignment: Alignment.center,
-          child: const Text(
-            'INT.',
-            style: TextStyle(
-              fontFamily: 'CourierPrime',
-              fontSize: 6.2,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFFFAF8F2),
-              letterSpacing: -0.2,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
+import 'studio_intro_screen.dart';
 
 class ProjectHubScreen extends StatefulWidget {
   const ProjectHubScreen({
@@ -77,6 +40,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     super.initState();
     widget.monetization.addListener(_onMonetizationChanged);
     _loadScripts();
+    _checkFirstLaunchIntro();
   }
 
   @override
@@ -89,25 +53,49 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     if (mounted) setState(() {});
   }
 
+  Future<void> _checkFirstLaunchIntro() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final flag = File('${dir.path}/draftline_intro_seen_v1.flag');
+      if (await flag.exists()) return;
+      await flag.writeAsString('1');
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    _openStudioIntro();
+  }
+
+  void _openStudioIntro() {
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => StudioIntroScreen(
+          onFinish: () => Navigator.pop(ctx),
+        ),
+      ),
+    );
+  }
+
   Screenplay _buildWelcomeScript() {
     final now = DateTime.now();
     return Screenplay(
       id: 'scr_welcome_draftline',
       titlePage: const TitlePageMeta(
-        title: 'WELCOME TO DRAFTLINE',
+        title: 'THE LAST TRAIN OUT (SAMPLE)',
         author: 'DraftLine Studio',
       ),
       blocks: const [
         ScriptBlock(
           id: 'w_1',
           type: BlockType.sceneHeading,
-          text: 'INT. MIDNIGHT DINER - NIGHT',
+          text: 'INT. SUBWAY CAR - NIGHT',
           sceneNumber: '1',
         ),
         ScriptBlock(
           id: 'w_2',
           type: BlockType.action,
-          text: 'Rain streaks the neon-lit window. MAYA (30s) slides a brass-bound screenplay across the laminate table.',
+          text: 'Fluorescent lights flicker overhead. MAYA (30s) clutches a worn leather briefcase as rain streaks the dark glass.',
         ),
         ScriptBlock(
           id: 'w_3',
@@ -117,12 +105,12 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         ScriptBlock(
           id: 'w_4',
           type: BlockType.parenthetical,
-          text: '(tapping the cover)',
+          text: '(checking her watch)',
         ),
         ScriptBlock(
           id: 'w_5',
           type: BlockType.dialogue,
-          text: 'Tap any line to edit, or hit Enter to auto-format the next element. Export straight to WGA-standard PDF anytime.',
+          text: 'If this train stops before Central Station, we take the service tunnel.',
         ),
         ScriptBlock(
           id: 'w_6',
@@ -177,6 +165,213 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       }
     }
     return 'NO SCENE HEADING YET';
+  }
+
+  Future<void> _showProStudioSheet() async {
+    final cs = Theme.of(context).colorScheme;
+    final isLifetime = widget.monetization.isLifetimePro;
+    final isPreview = widget.monetization.isPreviewActive;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: cs.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) {
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Center(
+                  child: Container(
+                    width: 38,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: cs.onSurface.withValues(alpha: 0.2),
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF18181B),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xFFD4A843)),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.workspace_premium,
+                            size: 14,
+                            color: Color(0xFFE7CE8A),
+                          ),
+                          SizedBox(width: 5),
+                          Text(
+                            'DRAFTLINE PRO STUDIO',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: Color(0xFFE7CE8A),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Spacer(),
+                    if (isPreview)
+                      Text(
+                        widget.monetization.previewRemainingLabel,
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFB47B18),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  isLifetime
+                      ? 'Lifetime Pro Studio Unlocked'
+                      : 'Pay Once (\$2). Own Every Studio Tool Forever.',
+                  style: const TextStyle(
+                    fontSize: 21,
+                    fontWeight: FontWeight.w800,
+                    height: 1.2,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'No subscriptions or recurring fees. Built for working writers who need fast exports and production tools offline.',
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.4,
+                    color: cs.onSurface.withValues(alpha: 0.7),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const _ProBenefitRow(
+                  icon: Icons.bolt,
+                  title: 'Zero Ads — Instant PDF Exports',
+                  subtitle: 'Export unlimited drafts and revisions without watching video ads.',
+                ),
+                const _ProBenefitRow(
+                  icon: Icons.movie_filter_outlined,
+                  title: 'Final Draft (.fdx) Industry Export',
+                  subtitle: 'Deliver native .fdx files directly to producers, directors, and editors.',
+                ),
+                const _ProBenefitRow(
+                  icon: Icons.view_agenda_outlined,
+                  title: 'Beat Board & Scene Index Cards',
+                  subtitle: 'Reorder acts, color-code story beats, and edit scene synopses.',
+                ),
+                const _ProBenefitRow(
+                  icon: Icons.lock_outline,
+                  title: 'Shooting Script Scene Locking (4A, 4B)',
+                  subtitle: 'Lock production scene numbers so added scenes never shift call sheets.',
+                ),
+                const _ProBenefitRow(
+                  icon: Icons.history,
+                  title: 'Draft Snapshots & Smart Auto-Format Paste',
+                  subtitle: 'Checkpoint drafts before rewrites and convert pasted text into formatted scenes.',
+                ),
+                const SizedBox(height: 18),
+                if (!isLifetime) ...[
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(ctx);
+                        await widget.monetization.purchaseLifetimePro();
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF18181B),
+                        foregroundColor: const Color(0xFFE7CE8A),
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      icon: const Icon(Icons.workspace_premium, size: 19),
+                      label: const Text(
+                        'Unlock Lifetime Pro — \$2 Once',
+                        style: TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  if (!isPreview)
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await widget.monetization.startPreview();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  '15-minute Pro Studio preview activated. Tap PRO PREVIEW anytime to end or upgrade.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: const Text(
+                          'Try 15-Minute Free Pro Preview',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    )
+                  else
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await widget.monetization.endPreview();
+                        },
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: const Text(
+                          'End Preview (Return to Free Tier)',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                ] else
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Back to Studio'),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   Future<void> _createNewScript() async {
@@ -346,25 +541,70 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     }
   }
 
-  String _extractPlainTextFromPdfBytes(List<int> bytes) {
-    // Pure-Dart PDF text stream extractor (handles uncompressed & FlateDecode BT..ET text blocks)
-    final raw = String.fromCharCodes(bytes);
-    final buf = StringBuffer();
-    final btMatches = RegExp(r'BT([\s\S]*?)ET').allMatches(raw);
+  void _parsePdfContentStream(String contentStream, StringBuffer out) {
+    final btMatches = RegExp(r'BT([\s\S]*?)ET').allMatches(contentStream);
     for (final m in btMatches) {
       final block = m.group(1) ?? '';
-      final strMatches = RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)\s*T[jJ]').allMatches(block);
-      for (final sm in strMatches) {
-        final token = (sm.group(1) ?? '')
-            .replaceAll(r'\(', '(')
-            .replaceAll(r'\)', ')')
-            .replaceAll(r'\\', '\\');
-        buf.write(token);
+      // Handle both "(text) Tj" and "[(text1) -20 (text2)] TJ" PDF text operators
+      final opMatches = RegExp(
+        r'(\[(?:[^\[\]]|\([^\)]*\))*\]|\((?:[^()\\]|\\.)*\))\s*(Tj|TJ)',
+      ).allMatches(block);
+      for (final op in opMatches) {
+        final operand = op.group(1) ?? '';
+        final strTokens = RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)').allMatches(operand);
+        for (final st in strTokens) {
+          final clean = (st.group(1) ?? '')
+              .replaceAll(r'\(', '(')
+              .replaceAll(r'\)', ')')
+              .replaceAll(r'\\', '\\');
+          out.write(clean);
+        }
       }
-      if (block.contains('Td') || block.contains('TD') || block.contains('T*') || block.contains("'")) {
-        buf.writeln();
+      if (block.contains('Td') ||
+          block.contains('TD') ||
+          block.contains('T*') ||
+          block.contains("'")) {
+        out.writeln();
       }
     }
+  }
+
+  String _extractPlainTextFromPdfBytes(List<int> bytes) {
+    final rawLatin = latin1.decode(bytes, allowInvalid: true);
+    final buf = StringBuffer();
+
+    // 1. Scan uncompressed BT..ET blocks directly
+    _parsePdfContentStream(rawLatin, buf);
+
+    // 2. Decompress FlateDecode (zlib) streams used by standard PDF writers
+    var searchIdx = 0;
+    while (true) {
+      final sIdx = rawLatin.indexOf('stream', searchIdx);
+      if (sIdx == -1) break;
+      var dataStart = sIdx + 6;
+      if (dataStart < bytes.length && bytes[dataStart] == 13) dataStart++;
+      if (dataStart < bytes.length && bytes[dataStart] == 10) dataStart++;
+      final eIdx = rawLatin.indexOf('endstream', dataStart);
+      if (eIdx == -1) break;
+
+      var dataEnd = eIdx;
+      if (dataEnd > dataStart && bytes[dataEnd - 1] == 10) dataEnd--;
+      if (dataEnd > dataStart && bytes[dataEnd - 1] == 13) dataEnd--;
+
+      if (dataEnd > dataStart) {
+        try {
+          final inflated = zlib.decode(bytes.sublist(dataStart, dataEnd));
+          final decodedStream = latin1.decode(inflated, allowInvalid: true);
+          if (decodedStream.contains('BT')) {
+            _parsePdfContentStream(decodedStream, buf);
+          }
+        } catch (_) {
+          // Skip non-zlib streams (fonts, images, metadata)
+        }
+      }
+      searchIdx = eIdx + 9;
+    }
+
     return buf.toString();
   }
 
@@ -385,7 +625,9 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Could not extract selectable text from this PDF (scanned/image PDF).'),
+              content: Text(
+                'Could not extract selectable text from this PDF (scanned/image PDF).',
+              ),
             ),
           );
         }
@@ -432,19 +674,38 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final isLifetime = widget.monetization.isLifetimePro;
+    final isPreview = widget.monetization.isPreviewActive;
     final isPro = widget.monetization.isPro;
     final visibleScripts = _filteredScripts;
     final totalWords = _scripts.fold<int>(0, (sum, s) => sum + s.wordCount);
+
+    final String badgeText;
+    if (isLifetime) {
+      badgeText = 'PRO STUDIO';
+    } else if (isPreview) {
+      badgeText = 'PRO PREVIEW';
+    } else {
+      badgeText = 'GET PRO';
+    }
 
     return Scaffold(
       appBar: AppBar(
         backgroundColor: cs.surface,
         elevation: 0,
-        title: const Row(
+        title: Row(
           children: [
-            _SprocketKeyMark(),
-            SizedBox(width: 10),
-            Text(
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/icon/draftline_icon_c.png',
+                width: 32,
+                height: 32,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 10),
+            const Text(
               'DraftLine',
               style: TextStyle(
                 fontWeight: FontWeight.w800,
@@ -456,54 +717,60 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         ),
         actions: [
           IconButton(
+            tooltip: 'Studio Intro',
+            icon: const Icon(Icons.play_circle_outline, size: 20),
+            onPressed: _openStudioIntro,
+          ),
+          IconButton(
             tooltip: 'Import .fountain / .pdf',
             icon: const Icon(Icons.file_open_outlined, size: 20),
             onPressed: _importFountain,
           ),
           Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: ActionChip(
-              label: Text(
-                isPro ? 'PRO STUDIO' : 'UNLOCK PRO',
-                style: const TextStyle(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.6,
+            padding: const EdgeInsets.only(right: 12, left: 2),
+            child: GestureDetector(
+              onTap: _showProStudioSheet,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: isPro
+                        ? const [Color(0xFF18181B), Color(0xFF27272A)]
+                        : const [Color(0xFFE7C675), Color(0xFFC6922C)],
+                  ),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: isPro
+                        ? const Color(0xFFD4A843)
+                        : const Color(0xFF9A6B12),
+                    width: 1.1,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.workspace_premium,
+                      size: 14,
+                      color: isPro
+                          ? const Color(0xFFE7CE8A)
+                          : const Color(0xFF18181B),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      badgeText,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.5,
+                        color: isPro
+                            ? const Color(0xFFE7CE8A)
+                            : const Color(0xFF18181B),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              onPressed: isPro
-                  ? null
-                  : () async {
-                      await showDialog<void>(
-                        context: context,
-                        builder: (ctx) => AlertDialog(
-                          title: const Text('DraftLine Pro Studio'),
-                          content: const Text(
-                            'One-time lifetime unlock: ad-free unlimited PDF exports, Final Draft (.fdx) export, Beat Board index cards, Draft Snapshots, Breakdown reports, and custom watermarks.',
-                          ),
-                          actions: [
-                            TextButton(
-                              onPressed: () => Navigator.pop(ctx),
-                              child: const Text('Cancel'),
-                            ),
-                            OutlinedButton(
-                              onPressed: () async {
-                                Navigator.pop(ctx);
-                                await widget.monetization.unlockPro();
-                              },
-                              child: const Text('Preview Pro'),
-                            ),
-                            FilledButton(
-                              onPressed: () async {
-                                Navigator.pop(ctx);
-                                await widget.monetization.purchaseLifetimePro();
-                              },
-                              child: const Text('Unlock Lifetime'),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
             ),
           ),
         ],
@@ -513,7 +780,6 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           : Column(
               children: [
                 Divider(height: 1, color: cs.outline),
-                // Studio Telemetry Strip
                 Container(
                   width: double.infinity,
                   color: cs.surface,
@@ -531,12 +797,18 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                         ),
                       ),
                       Text(
-                        isPro ? 'LIFETIME PRO' : 'OFFLINE STUDIO',
+                        isLifetime
+                            ? 'LIFETIME PRO'
+                            : (isPreview
+                                ? 'PREVIEW (${widget.monetization.previewRemainingLabel.toUpperCase()})'
+                                : 'OFFLINE STUDIO'),
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w700,
                           letterSpacing: 0.8,
-                          color: cs.onSurface.withValues(alpha: 0.65),
+                          color: isPro
+                              ? const Color(0xFF9A6B12)
+                              : cs.onSurface.withValues(alpha: 0.65),
                         ),
                       ),
                     ],
@@ -633,7 +905,6 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                                   child: Row(
                                     crossAxisAlignment: CrossAxisAlignment.stretch,
                                     children: [
-                                      // WGA Brass-Bound Left Spine
                                       Container(
                                         width: 18,
                                         decoration: BoxDecoration(
@@ -646,10 +917,10 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                                             bottomLeft: Radius.circular(8),
                                           ),
                                         ),
-                                        child: Column(
+                                        child: const Column(
                                           mainAxisAlignment:
                                               MainAxisAlignment.spaceEvenly,
-                                          children: const [
+                                          children: [
                                             _BrassBrad(),
                                             _BrassBrad(),
                                           ],
@@ -792,6 +1063,63 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           'New Script',
           style: TextStyle(fontWeight: FontWeight.w700),
         ),
+      ),
+    );
+  }
+}
+
+class _ProBenefitRow extends StatelessWidget {
+  const _ProBenefitRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: const Color(0xFFD4A843).withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Icon(icon, size: 17, color: const Color(0xFF9A6B12)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: cs.onSurface.withValues(alpha: 0.68),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
