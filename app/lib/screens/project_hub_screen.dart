@@ -267,8 +267,8 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                 const SizedBox(height: 16),
                 const _ProBenefitRow(
                   icon: Icons.bolt,
-                  title: 'Zero Ads — Instant PDF Exports',
-                  subtitle: 'Export unlimited drafts and revisions without watching video ads.',
+                  title: 'Zero Ads — Instant PDF, Fountain & FDX Exports',
+                  subtitle: 'Free users can export all 3 formats by watching a short ad. Pro removes ads completely.',
                 ),
                 const _ProBenefitRow(
                   icon: Icons.movie_filter_outlined,
@@ -541,31 +541,246 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     }
   }
 
+  String _decodePdfHexString(String hexRaw) {
+    final clean = hexRaw.replaceAll(RegExp(r'\s+'), '');
+    if (clean.isEmpty) return '';
+    final padded = clean.length.isOdd ? '${clean}0' : clean;
+    final bytes = <int>[];
+    for (var i = 0; i < padded.length; i += 2) {
+      final b = int.tryParse(padded.substring(i, i + 2), radix: 16);
+      if (b != null) bytes.add(b);
+    }
+    if (bytes.isEmpty) return '';
+    // UTF-16BE with BOM (FE FF) or 2-byte big-endian glyph codes where high byte is 0x00
+    if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
+      final codes = <int>[];
+      for (var i = 2; i + 1 < bytes.length; i += 2) {
+        codes.add((bytes[i] << 8) | bytes[i + 1]);
+      }
+      return String.fromCharCodes(codes);
+    }
+    if (bytes.length >= 4 && bytes.length.isEven && bytes[0] == 0x00 && bytes[2] == 0x00) {
+      final codes = <int>[];
+      for (var i = 0; i + 1 < bytes.length; i += 2) {
+        final code = (bytes[i] << 8) | bytes[i + 1];
+        if (code > 0) codes.add(code);
+      }
+      return String.fromCharCodes(codes);
+    }
+    return latin1.decode(bytes, allowInvalid: true);
+  }
+
+  String _decodePdfLiteralString(String lit) {
+    final out = StringBuffer();
+    for (var i = 0; i < lit.length; i++) {
+      final ch = lit[i];
+      if (ch == r'\' && i + 1 < lit.length) {
+        final next = lit[i + 1];
+        if (next == 'n') {
+          out.write('\n');
+          i++;
+        } else if (next == 'r') {
+          out.write('\r');
+          i++;
+        } else if (next == 't') {
+          out.write('\t');
+          i++;
+        } else if (next == '(' || next == ')' || next == r'\') {
+          out.write(next);
+          i++;
+        } else if (next.codeUnitAt(0) >= 48 && next.codeUnitAt(0) <= 55) {
+          var oct = next;
+          var consumed = 1;
+          while (consumed < 3 &&
+              i + 1 + consumed < lit.length &&
+              lit.codeUnitAt(i + 1 + consumed) >= 48 &&
+              lit.codeUnitAt(i + 1 + consumed) <= 55) {
+            oct += lit[i + 1 + consumed];
+            consumed++;
+          }
+          final code = int.tryParse(oct, radix: 8);
+          if (code != null) out.writeCharCode(code);
+          i += consumed;
+        } else {
+          out.write(next);
+          i++;
+        }
+      } else {
+        out.write(ch);
+      }
+    }
+    return out.toString();
+  }
+
   void _parsePdfContentStream(String contentStream, StringBuffer out) {
-    final btMatches = RegExp(r'BT([\s\S]*?)ET').allMatches(contentStream);
-    for (final m in btMatches) {
-      final block = m.group(1) ?? '';
-      // Handle both "(text) Tj" and "[(text1) -20 (text2)] TJ" PDF text operators
-      final opMatches = RegExp(
-        r'(\[(?:[^\[\]]|\([^\)]*\))*\]|\((?:[^()\\]|\\.)*\))\s*(Tj|TJ)',
-      ).allMatches(block);
-      for (final op in opMatches) {
-        final operand = op.group(1) ?? '';
-        final strTokens = RegExp(r'\(([^()\\]*(?:\\.[^()\\]*)*)\)').allMatches(operand);
-        for (final st in strTokens) {
-          final clean = (st.group(1) ?? '')
-              .replaceAll(r'\(', '(')
-              .replaceAll(r'\)', ')')
-              .replaceAll(r'\\', '\\');
-          out.write(clean);
+    final len = contentStream.length;
+    var i = 0;
+    var inText = false;
+    double? lastY;
+    final operands = <Object>[];
+
+    bool isWs(int c) =>
+        c == 32 || c == 10 || c == 13 || c == 9 || c == 12 || c == 0;
+    bool isDelim(int c) =>
+        c == 40 || // (
+        c == 41 || // )
+        c == 60 || // <
+        c == 62 || // >
+        c == 91 || // [
+        c == 93 || // ]
+        c == 123 || // {
+        c == 125 || // }
+        c == 47 || // /
+        c == 37; // %
+
+    String readLiteral() {
+      i++; // skip '('
+      final raw = StringBuffer();
+      var depth = 1;
+      while (i < len && depth > 0) {
+        final ch = contentStream[i];
+        if (ch == r'\' && i + 1 < len) {
+          raw.write(ch);
+          raw.write(contentStream[i + 1]);
+          i += 2;
+          continue;
+        }
+        if (ch == '(') {
+          depth++;
+          raw.write(ch);
+        } else if (ch == ')') {
+          depth--;
+          if (depth > 0) raw.write(ch);
+        } else {
+          raw.write(ch);
+        }
+        i++;
+      }
+      return _decodePdfLiteralString(raw.toString());
+    }
+
+    String readHex() {
+      i++; // skip '<'
+      final hex = StringBuffer();
+      while (i < len && contentStream[i] != '>') {
+        hex.write(contentStream[i]);
+        i++;
+      }
+      if (i < len && contentStream[i] == '>') i++;
+      return _decodePdfHexString(hex.toString());
+    }
+
+    while (i < len) {
+      final c = contentStream.codeUnitAt(i);
+      if (isWs(c)) {
+        i++;
+        continue;
+      }
+      if (c == 37) {
+        // % comment
+        while (i < len && contentStream.codeUnitAt(i) != 10 && contentStream.codeUnitAt(i) != 13) {
+          i++;
+        }
+        continue;
+      }
+      if (c == 40) {
+        // '(' literal string
+        final str = readLiteral();
+        if (inText) operands.add(str);
+        continue;
+      }
+      if (c == 60) {
+        // '<<' dict vs '<hex>' string
+        if (i + 1 < len && contentStream.codeUnitAt(i + 1) == 60) {
+          i += 2;
+          continue;
+        }
+        final str = readHex();
+        if (inText) operands.add(str);
+        continue;
+      }
+      if (c == 62) {
+        i += (i + 1 < len && contentStream.codeUnitAt(i + 1) == 62) ? 2 : 1;
+        continue;
+      }
+      if (c == 91) {
+        // '[' array for TJ
+        i++;
+        final parts = <String>[];
+        while (i < len && contentStream.codeUnitAt(i) != 93) {
+          final ac = contentStream.codeUnitAt(i);
+          if (ac == 40) {
+            parts.add(readLiteral());
+          } else if (ac == 60 && !(i + 1 < len && contentStream.codeUnitAt(i + 1) == 60)) {
+            parts.add(readHex());
+          } else {
+            i++;
+          }
+        }
+        if (i < len && contentStream.codeUnitAt(i) == 93) i++;
+        if (inText) operands.add(parts.join());
+        continue;
+      }
+      if (c == 47) {
+        // '/Name'
+        i++;
+        while (i < len && !isWs(contentStream.codeUnitAt(i)) && !isDelim(contentStream.codeUnitAt(i))) {
+          i++;
+        }
+        continue;
+      }
+
+      // Read regular token (number or operator)
+      final tokStart = i;
+      while (i < len && !isWs(contentStream.codeUnitAt(i)) && !isDelim(contentStream.codeUnitAt(i))) {
+        i++;
+      }
+      if (i == tokStart) {
+        i++;
+        continue;
+      }
+      final tok = contentStream.substring(tokStart, i);
+      if (tok == 'BT') {
+        inText = true;
+        operands.clear();
+        continue;
+      }
+      if (tok == 'ET') {
+        inText = false;
+        operands.clear();
+        out.writeln();
+        continue;
+      }
+      if (!inText) continue;
+
+      final numVal = double.tryParse(tok);
+      if (numVal != null) {
+        operands.add(numVal);
+        continue;
+      }
+
+      if (tok == 'Tj' || tok == 'TJ') {
+        for (final op in operands) {
+          if (op is String) out.write(op);
+        }
+      } else if (tok == "'" || tok == '"') {
+        out.writeln();
+        for (final op in operands) {
+          if (op is String) out.write(op);
+        }
+      } else if (tok == 'T*') {
+        out.writeln();
+      } else if ((tok == 'Td' || tok == 'TD') && operands.length >= 2) {
+        final dy = operands[operands.length - 1];
+        if (dy is double && dy.abs() > 1.0) out.writeln();
+      } else if (tok == 'Tm' && operands.length >= 6) {
+        final yVal = operands[operands.length - 1];
+        if (yVal is double) {
+          if (lastY != null && (yVal - lastY).abs() > 1.5) out.writeln();
+          lastY = yVal;
         }
       }
-      if (block.contains('Td') ||
-          block.contains('TD') ||
-          block.contains('T*') ||
-          block.contains("'")) {
-        out.writeln();
-      }
+      operands.clear();
     }
   }
 
@@ -573,17 +788,30 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     final rawLatin = latin1.decode(bytes, allowInvalid: true);
     final buf = StringBuffer();
 
-    // 1. Scan uncompressed BT..ET blocks directly
+    // 1. Scan any uncompressed BT..ET blocks directly
     _parsePdfContentStream(rawLatin, buf);
 
-    // 2. Decompress FlateDecode (zlib) streams used by standard PDF writers
+    // 2. Decompress FlateDecode (zlib) streams while avoiding 'endstream' false matches
     var searchIdx = 0;
-    while (true) {
+    while (searchIdx < rawLatin.length) {
       final sIdx = rawLatin.indexOf('stream', searchIdx);
       if (sIdx == -1) break;
+
+      // Skip if this 'stream' is part of 'endstream'
+      if (sIdx >= 3 && rawLatin.substring(sIdx - 3, sIdx) == 'end') {
+        searchIdx = sIdx + 6;
+        continue;
+      }
+
       var dataStart = sIdx + 6;
       if (dataStart < bytes.length && bytes[dataStart] == 13) dataStart++;
-      if (dataStart < bytes.length && bytes[dataStart] == 10) dataStart++;
+      if (dataStart < bytes.length && bytes[dataStart] == 10) {
+        dataStart++;
+      } else {
+        searchIdx = sIdx + 6;
+        continue;
+      }
+
       final eIdx = rawLatin.indexOf('endstream', dataStart);
       if (eIdx == -1) break;
 
@@ -599,13 +827,20 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             _parsePdfContentStream(decodedStream, buf);
           }
         } catch (_) {
-          // Skip non-zlib streams (fonts, images, metadata)
+          // Non-zlib stream (image/font/metadata)
         }
       }
       searchIdx = eIdx + 9;
     }
 
-    return buf.toString();
+    // Strip standalone page number headers like "2." from exported PDFs
+    final lines = buf
+        .toString()
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trimRight())
+        .where((l) => !RegExp(r'^\s*\d+\.\s*$').hasMatch(l))
+        .toList();
+    return lines.join('\n');
   }
 
   Future<void> _importFountain() async {

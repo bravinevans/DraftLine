@@ -139,6 +139,8 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   Future<void> _exportFountain() async {
+    final allowed = await widget.monetization.authorizePdfExport();
+    if (!allowed || !mounted) return;
     setState(() => _exporting = true);
     try {
       final current = _buildUpdatedScript();
@@ -159,10 +161,8 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   Future<void> _exportFdx() async {
-    if (!widget.monetization.isPro) {
-      _showProDialog();
-      return;
-    }
+    final allowed = await widget.monetization.authorizePdfExport();
+    if (!allowed || !mounted) return;
     setState(() => _exporting = true);
     try {
       final current = _buildUpdatedScript();
@@ -180,39 +180,6 @@ class _ExportScreenState extends State<ExportScreen> {
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
-  }
-
-  void _showProDialog() {
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('DraftLine Pro Studio'),
-        content: const Text(
-          'Unlock Final Draft (.fdx) export, custom PDF watermarks, Scene Index Cards, Script Breakdown tagging, and WGA Revision Colors.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          OutlinedButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await widget.monetization.unlockPro();
-              if (mounted) setState(() {});
-            },
-            child: const Text('Preview Pro'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await widget.monetization.purchaseLifetimePro();
-            },
-            child: const Text('Buy Lifetime'),
-          ),
-        ],
-      ),
-    );
   }
 
   @override
@@ -393,7 +360,7 @@ class _ExportScreenState extends State<ExportScreen> {
           const SizedBox(height: 10),
           _ExportTile(
             title: 'Fountain (.fountain)',
-            subtitle: 'Lossless plain-text industry screenplay markup',
+            subtitle: 'Plain-text screenplay markup (Ad-supported free export)',
             badge: '.FOUNTAIN',
             onTap: _exporting ? null : _exportFountain,
           ),
