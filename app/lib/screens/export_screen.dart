@@ -161,8 +161,17 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   Future<void> _exportFdx() async {
-    final allowed = await widget.monetization.authorizePdfExport();
-    if (!allowed || !mounted) return;
+    if (!widget.monetization.isPro) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Final Draft (.fdx) is a Pro Studio feature (\$2 Lifetime, zero ads).',
+          ),
+        ),
+      );
+      return;
+    }
     setState(() => _exporting = true);
     try {
       final current = _buildUpdatedScript();

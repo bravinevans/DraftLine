@@ -96,7 +96,7 @@ class _StudioIntroScreenState extends State<StudioIntroScreen> {
                   ),
                   _IntroSlide(
                     tag: 'NO PROPRIETARY LOCK-IN',
-                    title: 'Export PDF, Fountain,\nor Final Draft (.fdx).',
+                    title: 'Export Hollywood PDF\nor Fountain for Free.',
                     body:
                         'Watch a short ad to export any format for free, or unlock Lifetime Pro once for \$2 to export instantly with zero ads.',
                     preview: _ExportPreviewCard(cs: cs),

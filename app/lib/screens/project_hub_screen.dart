@@ -267,13 +267,13 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                 const SizedBox(height: 16),
                 const _ProBenefitRow(
                   icon: Icons.bolt,
-                  title: 'Zero Ads — Instant PDF, Fountain & FDX Exports',
-                  subtitle: 'Free users can export all 3 formats by watching a short ad. Pro removes ads completely.',
+                  title: 'Zero Ads — Instant PDF & Fountain Exports',
+                  subtitle: 'Free users watch a short ad for PDF & Fountain exports. Pro exports instantly with zero ads.',
                 ),
                 const _ProBenefitRow(
                   icon: Icons.movie_filter_outlined,
                   title: 'Final Draft (.fdx) Industry Export',
-                  subtitle: 'Deliver native .fdx files directly to producers, directors, and editors.',
+                  subtitle: 'Pro-only Final Draft (.fdx) export—no ads, ready for producers and editors.',
                 ),
                 const _ProBenefitRow(
                   icon: Icons.view_agenda_outlined,
@@ -541,7 +541,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     }
   }
 
-  String _decodePdfHexString(String hexRaw) {
+  String _hexToUnicodeString(String hexRaw) {
     final clean = hexRaw.replaceAll(RegExp(r'\s+'), '');
     if (clean.isEmpty) return '';
     final padded = clean.length.isOdd ? '${clean}0' : clean;
@@ -551,19 +551,111 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       if (b != null) bytes.add(b);
     }
     if (bytes.isEmpty) return '';
-    // UTF-16BE with BOM (FE FF) or 2-byte big-endian glyph codes where high byte is 0x00
+    if (bytes.length == 1) {
+      return String.fromCharCode(bytes[0]);
+    }
+    final codes = <int>[];
+    final startIdx = (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) ? 2 : 0;
+    for (var i = startIdx; i + 1 < bytes.length; i += 2) {
+      final code = (bytes[i] << 8) | bytes[i + 1];
+      if (code > 0) codes.add(code);
+    }
+    return String.fromCharCodes(codes);
+  }
+
+  void _parseToUnicodeCmap(String cmapText, Map<int, String> targetMap) {
+    // Parse beginbfchar ... endbfchar
+    for (final sec in RegExp(r'beginbfchar([\s\S]*?)endbfchar').allMatches(cmapText)) {
+      final body = sec.group(1) ?? '';
+      for (final pair in RegExp(r'<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]+)>').allMatches(body)) {
+        final srcHex = (pair.group(1) ?? '').replaceAll(RegExp(r'\s+'), '');
+        final dstHex = pair.group(2) ?? '';
+        final srcCode = int.tryParse(srcHex, radix: 16);
+        if (srcCode != null) {
+          targetMap[srcCode] = _hexToUnicodeString(dstHex);
+        }
+      }
+    }
+
+    // Parse beginbfrange ... endbfrange
+    for (final sec in RegExp(r'beginbfrange([\s\S]*?)endbfrange').allMatches(cmapText)) {
+      final body = sec.group(1) ?? '';
+      final rangePat = RegExp(
+        r'<([0-9A-Fa-f\s]+)>\s*<([0-9A-Fa-f\s]+)>\s*(?:<([0-9A-Fa-f\s]+)>|\[([\s\S]*?)\])',
+      );
+      for (final r in rangePat.allMatches(body)) {
+        final lo = int.tryParse((r.group(1) ?? '').replaceAll(RegExp(r'\s+'), ''), radix: 16);
+        final hi = int.tryParse((r.group(2) ?? '').replaceAll(RegExp(r'\s+'), ''), radix: 16);
+        if (lo == null || hi == null || hi < lo || (hi - lo) > 4096) continue;
+
+        final singleDst = r.group(3);
+        final arrayDst = r.group(4);
+        if (singleDst != null) {
+          final dstStartStr = _hexToUnicodeString(singleDst);
+          if (dstStartStr.isNotEmpty) {
+            final baseUnit = dstStartStr.codeUnitAt(dstStartStr.length - 1);
+            final prefix = dstStartStr.substring(0, dstStartStr.length - 1);
+            for (var code = lo; code <= hi; code++) {
+              targetMap[code] = '$prefix${String.fromCharCode(baseUnit + (code - lo))}';
+            }
+          }
+        } else if (arrayDst != null) {
+          final items = RegExp(r'<([0-9A-Fa-f\s]+)>').allMatches(arrayDst).toList();
+          for (var offset = 0; offset <= (hi - lo) && offset < items.length; offset++) {
+            targetMap[lo + offset] = _hexToUnicodeString(items[offset].group(1) ?? '');
+          }
+        }
+      }
+    }
+  }
+
+  String _decodePdfHexString(String hexRaw, Map<int, String>? cmap) {
+    final clean = hexRaw.replaceAll(RegExp(r'\s+'), '');
+    if (clean.isEmpty) return '';
+    final padded = clean.length.isOdd ? '${clean}0' : clean;
+    final bytes = <int>[];
+    for (var i = 0; i < padded.length; i += 2) {
+      final b = int.tryParse(padded.substring(i, i + 2), radix: 16);
+      if (b != null) bytes.add(b);
+    }
+    if (bytes.isEmpty) return '';
+
+    if (cmap != null && cmap.isNotEmpty) {
+      final usesTwoByteCodes = cmap.keys.any((k) => k > 0xFF) || bytes.length.isEven;
+      if (usesTwoByteCodes && bytes.length >= 2) {
+        final out = StringBuffer();
+        var matched = 0;
+        for (var i = 0; i + 1 < bytes.length; i += 2) {
+          final gid = (bytes[i] << 8) | bytes[i + 1];
+          final mapped = cmap[gid];
+          if (mapped != null) {
+            out.write(mapped);
+            matched++;
+          } else if (gid >= 32 && gid <= 126) {
+            out.writeCharCode(gid);
+          }
+        }
+        if (matched > 0) return out.toString();
+      } else {
+        final out = StringBuffer();
+        var matched = 0;
+        for (final b in bytes) {
+          final mapped = cmap[b];
+          if (mapped != null) {
+            out.write(mapped);
+            matched++;
+          } else if (b >= 32 && b <= 126) {
+            out.writeCharCode(b);
+          }
+        }
+        if (matched > 0) return out.toString();
+      }
+    }
+
     if (bytes.length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF) {
       final codes = <int>[];
       for (var i = 2; i + 1 < bytes.length; i += 2) {
         codes.add((bytes[i] << 8) | bytes[i + 1]);
-      }
-      return String.fromCharCodes(codes);
-    }
-    if (bytes.length >= 4 && bytes.length.isEven && bytes[0] == 0x00 && bytes[2] == 0x00) {
-      final codes = <int>[];
-      for (var i = 0; i + 1 < bytes.length; i += 2) {
-        final code = (bytes[i] << 8) | bytes[i + 1];
-        if (code > 0) codes.add(code);
       }
       return String.fromCharCodes(codes);
     }
@@ -612,29 +704,50 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     return out.toString();
   }
 
-  void _parsePdfContentStream(String contentStream, StringBuffer out) {
+  void _parsePdfContentStream(
+    String contentStream,
+    StringBuffer out, {
+    required Map<String, int> fontResToObj,
+    required Map<int, int> fontObjToCmapObj,
+    required Map<int, Map<int, String>> cmapByObj,
+    required Map<int, String> mergedCmap,
+  }) {
     final len = contentStream.length;
     var i = 0;
     var inText = false;
     double? lastY;
+    String? activeFontRes;
     final operands = <Object>[];
+
+    Map<int, String> currentCmap() {
+      if (activeFontRes != null) {
+        final fontObj = fontResToObj[activeFontRes];
+        if (fontObj != null) {
+          final cmapObj = fontObjToCmapObj[fontObj];
+          if (cmapObj != null && cmapByObj.containsKey(cmapObj)) {
+            return cmapByObj[cmapObj]!;
+          }
+        }
+      }
+      return mergedCmap;
+    }
 
     bool isWs(int c) =>
         c == 32 || c == 10 || c == 13 || c == 9 || c == 12 || c == 0;
     bool isDelim(int c) =>
-        c == 40 || // (
-        c == 41 || // )
-        c == 60 || // <
-        c == 62 || // >
-        c == 91 || // [
-        c == 93 || // ]
-        c == 123 || // {
-        c == 125 || // }
-        c == 47 || // /
-        c == 37; // %
+        c == 40 ||
+        c == 41 ||
+        c == 60 ||
+        c == 62 ||
+        c == 91 ||
+        c == 93 ||
+        c == 123 ||
+        c == 125 ||
+        c == 47 ||
+        c == 37;
 
     String readLiteral() {
-      i++; // skip '('
+      i++;
       final raw = StringBuffer();
       var depth = 1;
       while (i < len && depth > 0) {
@@ -660,14 +773,14 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     }
 
     String readHex() {
-      i++; // skip '<'
+      i++;
       final hex = StringBuffer();
       while (i < len && contentStream[i] != '>') {
         hex.write(contentStream[i]);
         i++;
       }
       if (i < len && contentStream[i] == '>') i++;
-      return _decodePdfHexString(hex.toString());
+      return _decodePdfHexString(hex.toString(), currentCmap());
     }
 
     while (i < len) {
@@ -677,20 +790,19 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         continue;
       }
       if (c == 37) {
-        // % comment
-        while (i < len && contentStream.codeUnitAt(i) != 10 && contentStream.codeUnitAt(i) != 13) {
+        while (i < len &&
+            contentStream.codeUnitAt(i) != 10 &&
+            contentStream.codeUnitAt(i) != 13) {
           i++;
         }
         continue;
       }
       if (c == 40) {
-        // '(' literal string
         final str = readLiteral();
         if (inText) operands.add(str);
         continue;
       }
       if (c == 60) {
-        // '<<' dict vs '<hex>' string
         if (i + 1 < len && contentStream.codeUnitAt(i + 1) == 60) {
           i += 2;
           continue;
@@ -704,14 +816,14 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         continue;
       }
       if (c == 91) {
-        // '[' array for TJ
         i++;
         final parts = <String>[];
         while (i < len && contentStream.codeUnitAt(i) != 93) {
           final ac = contentStream.codeUnitAt(i);
           if (ac == 40) {
             parts.add(readLiteral());
-          } else if (ac == 60 && !(i + 1 < len && contentStream.codeUnitAt(i + 1) == 60)) {
+          } else if (ac == 60 &&
+              !(i + 1 < len && contentStream.codeUnitAt(i + 1) == 60)) {
             parts.add(readHex());
           } else {
             i++;
@@ -722,17 +834,23 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         continue;
       }
       if (c == 47) {
-        // '/Name'
         i++;
-        while (i < len && !isWs(contentStream.codeUnitAt(i)) && !isDelim(contentStream.codeUnitAt(i))) {
+        final nameStart = i;
+        while (i < len &&
+            !isWs(contentStream.codeUnitAt(i)) &&
+            !isDelim(contentStream.codeUnitAt(i))) {
           i++;
+        }
+        if (inText) {
+          operands.add('/${contentStream.substring(nameStart, i)}');
         }
         continue;
       }
 
-      // Read regular token (number or operator)
       final tokStart = i;
-      while (i < len && !isWs(contentStream.codeUnitAt(i)) && !isDelim(contentStream.codeUnitAt(i))) {
+      while (i < len &&
+          !isWs(contentStream.codeUnitAt(i)) &&
+          !isDelim(contentStream.codeUnitAt(i))) {
         i++;
       }
       if (i == tokStart) {
@@ -748,7 +866,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       if (tok == 'ET') {
         inText = false;
         operands.clear();
-        out.writeln();
+        out.write('\n\n');
         continue;
       }
       if (!inText) continue;
@@ -759,24 +877,42 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         continue;
       }
 
-      if (tok == 'Tj' || tok == 'TJ') {
+      if (tok == 'Tf' && operands.length >= 2) {
+        final fOp = operands[operands.length - 2];
+        if (fOp is String && fOp.startsWith('/')) {
+          activeFontRes = fOp.substring(1);
+        }
+      } else if (tok == 'Tj' || tok == 'TJ') {
         for (final op in operands) {
-          if (op is String) out.write(op);
+          if (op is String && !op.startsWith('/')) out.write(op);
         }
       } else if (tok == "'" || tok == '"') {
         out.writeln();
         for (final op in operands) {
-          if (op is String) out.write(op);
+          if (op is String && !op.startsWith('/')) out.write(op);
         }
       } else if (tok == 'T*') {
         out.writeln();
       } else if ((tok == 'Td' || tok == 'TD') && operands.length >= 2) {
         final dy = operands[operands.length - 1];
-        if (dy is double && dy.abs() > 1.0) out.writeln();
+        if (dy is double) {
+          if (dy.abs() > 18.0) {
+            out.write('\n\n');
+          } else if (dy.abs() > 1.0) {
+            out.writeln();
+          }
+        }
       } else if (tok == 'Tm' && operands.length >= 6) {
         final yVal = operands[operands.length - 1];
         if (yVal is double) {
-          if (lastY != null && (yVal - lastY).abs() > 1.5) out.writeln();
+          if (lastY != null) {
+            final dy = (yVal - lastY).abs();
+            if (dy > 18.0) {
+              out.write('\n\n');
+            } else if (dy > 1.5) {
+              out.writeln();
+            }
+          }
           lastY = yVal;
         }
       }
@@ -786,61 +922,137 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
 
   String _extractPlainTextFromPdfBytes(List<int> bytes) {
     final rawLatin = latin1.decode(bytes, allowInvalid: true);
-    final buf = StringBuffer();
+    final fontResToObj = <String, int>{};
+    final fontObjToCmapObj = <int, int>{};
+    final cmapByObj = <int, Map<int, String>>{};
+    final mergedCmap = <int, String>{};
+    final contentStreams = <String>[];
 
-    // 1. Scan any uncompressed BT..ET blocks directly
-    _parsePdfContentStream(rawLatin, buf);
+    // Map /Font << /F1 10 0 R >> resource entries across the PDF
+    for (final fm in RegExp(r'/Font\s*<<([\s\S]*?)>>').allMatches(rawLatin)) {
+      final dictBody = fm.group(1) ?? '';
+      for (final entry in RegExp(r'/([A-Za-z0-9_.-]+)\s+(\d+)\s+\d+\s+R').allMatches(dictBody)) {
+        final resName = entry.group(1);
+        final objId = int.tryParse(entry.group(2) ?? '');
+        if (resName != null && objId != null) {
+          fontResToObj[resName] = objId;
+        }
+      }
+    }
 
-    // 2. Decompress FlateDecode (zlib) streams while avoiding 'endstream' false matches
-    var searchIdx = 0;
-    while (searchIdx < rawLatin.length) {
-      final sIdx = rawLatin.indexOf('stream', searchIdx);
-      if (sIdx == -1) break;
+    // Parse indirect PDF objects (`N 0 obj ... endobj`) to extract /ToUnicode CMaps and page content streams
+    final objMatches = RegExp(r'(\d+)\s+\d+\s+obj\b').allMatches(rawLatin).toList();
+    for (var idx = 0; idx < objMatches.length; idx++) {
+      final m = objMatches[idx];
+      final objNum = int.tryParse(m.group(1) ?? '') ?? -1;
+      final objStart = m.end;
+      final endObjIdx = rawLatin.indexOf('endobj', objStart);
+      final objEnd = endObjIdx != -1
+          ? endObjIdx
+          : (idx + 1 < objMatches.length ? objMatches[idx + 1].start : rawLatin.length);
+      if (objEnd <= objStart) continue;
 
-      // Skip if this 'stream' is part of 'endstream'
-      if (sIdx >= 3 && rawLatin.substring(sIdx - 3, sIdx) == 'end') {
-        searchIdx = sIdx + 6;
-        continue;
+      final objHeaderAndBody = rawLatin.substring(objStart, objEnd);
+
+      // Record /ToUnicode reference on Font objects
+      final tuMatch = RegExp(r'/ToUnicode\s+(\d+)\s+\d+\s+R').firstMatch(objHeaderAndBody);
+      if (tuMatch != null && objNum != -1) {
+        final tuObj = int.tryParse(tuMatch.group(1) ?? '');
+        if (tuObj != null) {
+          fontObjToCmapObj[objNum] = tuObj;
+        }
       }
 
-      var dataStart = sIdx + 6;
+      // Check for stream inside this object
+      final sRel = objHeaderAndBody.indexOf('stream');
+      if (sRel == -1) continue;
+      if (sRel >= 3 && objHeaderAndBody.substring(sRel - 3, sRel) == 'end') continue;
+
+      final dictPart = objHeaderAndBody.substring(0, sRel);
+      var dataStart = objStart + sRel + 6;
       if (dataStart < bytes.length && bytes[dataStart] == 13) dataStart++;
       if (dataStart < bytes.length && bytes[dataStart] == 10) {
         dataStart++;
       } else {
-        searchIdx = sIdx + 6;
         continue;
       }
 
       final eIdx = rawLatin.indexOf('endstream', dataStart);
-      if (eIdx == -1) break;
+      if (eIdx == -1 || eIdx > objEnd + 9) continue;
 
       var dataEnd = eIdx;
       if (dataEnd > dataStart && bytes[dataEnd - 1] == 10) dataEnd--;
       if (dataEnd > dataStart && bytes[dataEnd - 1] == 13) dataEnd--;
+      if (dataEnd <= dataStart) continue;
 
-      if (dataEnd > dataStart) {
+      String? decodedStream;
+      if (dictPart.contains('/FlateDecode')) {
         try {
           final inflated = zlib.decode(bytes.sublist(dataStart, dataEnd));
-          final decodedStream = latin1.decode(inflated, allowInvalid: true);
-          if (decodedStream.contains('BT')) {
-            _parsePdfContentStream(decodedStream, buf);
-          }
+          decodedStream = latin1.decode(inflated, allowInvalid: true);
         } catch (_) {
-          // Non-zlib stream (image/font/metadata)
+          continue;
         }
+      } else if (!dictPart.contains('/DCTDecode') && !dictPart.contains('/JPXDecode')) {
+        decodedStream = latin1.decode(bytes.sublist(dataStart, dataEnd), allowInvalid: true);
       }
-      searchIdx = eIdx + 9;
+
+      if (decodedStream == null) continue;
+      if (decodedStream.contains('beginbfchar') || decodedStream.contains('beginbfrange')) {
+        final map = <int, String>{};
+        _parseToUnicodeCmap(decodedStream, map);
+        if (map.isNotEmpty) {
+          if (objNum != -1) cmapByObj[objNum] = map;
+          mergedCmap.addAll(map);
+        }
+      } else if (decodedStream.contains('BT')) {
+        contentStreams.add(decodedStream);
+      }
     }
 
-    // Strip standalone page number headers like "2." from exported PDFs
-    final lines = buf
+    final buf = StringBuffer();
+    for (final cs in contentStreams) {
+      _parsePdfContentStream(
+        cs,
+        buf,
+        fontResToObj: fontResToObj,
+        fontObjToCmapObj: fontObjToCmapObj,
+        cmapByObj: cmapByObj,
+        mergedCmap: mergedCmap,
+      );
+    }
+
+    // Clean standalone page numbers and recover WGA title-page metadata if present before first scene heading
+    final rawLines = buf
         .toString()
         .split(RegExp(r'\r?\n'))
-        .map((l) => l.trimRight())
-        .where((l) => !RegExp(r'^\s*\d+\.\s*$').hasMatch(l))
+        .map((l) => l.trim())
+        .where((l) => !RegExp(r'^\d+\.$').hasMatch(l))
         .toList();
-    return lines.join('\n');
+
+    final firstSceneIdx = rawLines.indexWhere(
+      (l) => RegExp(r'^(INT\.|EXT\.|INT\./EXT\.|I/E\.)', caseSensitive: false).hasMatch(l),
+    );
+    if (firstSceneIdx > 0) {
+      final headerLines = rawLines.sublist(0, firstSceneIdx).where((l) => l.isNotEmpty).toList();
+      final bodyLines = rawLines.sublist(firstSceneIdx);
+      final fountainHeader = <String>[];
+      if (headerLines.isNotEmpty) {
+        fountainHeader.add('Title: ${headerLines.first}');
+      }
+      final writtenByIdx = headerLines.indexWhere(
+        (l) => l.toLowerCase().startsWith('written by') || l.toLowerCase().startsWith('by '),
+      );
+      if (writtenByIdx != -1) {
+        fountainHeader.add('Credit: ${headerLines[writtenByIdx]}');
+        if (writtenByIdx + 1 < headerLines.length) {
+          fountainHeader.add('Author: ${headerLines[writtenByIdx + 1]}');
+        }
+      }
+      return '${fountainHeader.join('\n')}\n\n${bodyLines.join('\n')}';
+    }
+
+    return rawLines.join('\n');
   }
 
   Future<void> _importFountain() async {
