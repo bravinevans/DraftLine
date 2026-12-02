@@ -45,3 +45,5 @@
 9. **Unescaped `$2` Inside `const SnackBar` (`export_screen.dart`)**
    - *Error:* `missing_identifier` and `invalid_constant` at line 271 because `r'''...'''` wrote unescaped `$2` into a single-quoted Dart `const` string.
    - *Fix:* Escaped the literal dollar sign as `\$2` and verified with `flutter analyze`.
+10. **Stacked Import FAB & Explicit Formatted vs. Plain Text Import Dialog (`project_hub_screen.dart`)**
+   - *Change:* Moved the Import button out of the top AppBar into a stacked secondary FAB directly above `+ New Script` (with distinct `heroTag`s and `148px` bottom list padding), opening a clear choice dialog (`Formatted Screenplay` vs. `Plain Text (Auto-Format)`).

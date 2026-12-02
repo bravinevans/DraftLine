@@ -1055,69 +1055,6 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     return rawLines.join('\n');
   }
 
-  bool _looksLikeFormattedScreenplay(String text) {
-    final lines = text
-        .split(RegExp(r'\r?\n'))
-        .map((l) => l.trim())
-        .where((l) => l.isNotEmpty)
-        .toList();
-    if (lines.isEmpty) return true;
-
-    var metaCount = 0;
-    var sceneHeadingCount = 0;
-    var charDialoguePairs = 0;
-    var transitionCount = 0;
-
-    final metaPat = RegExp(
-      r'^(Title|Credit|Author|Source|Draft date|Contact|Copyright)\s*:',
-      caseSensitive: false,
-    );
-    final scenePat = RegExp(
-      r'^\.?(INT\.|EXT\.|INT\./EXT\.|I/E\.)(\s|$)',
-      caseSensitive: false,
-    );
-    final charPat = RegExp(r"^[A-Z][A-Z0-9 .'\-()]{1,34}$");
-    final transPat = RegExp(r'^[A-Z][A-Z\s]+TO:$');
-
-    for (var i = 0; i < lines.length; i++) {
-      final line = lines[i];
-      if (i < 12 && metaPat.hasMatch(line)) {
-        metaCount++;
-        continue;
-      }
-      if (scenePat.hasMatch(line)) {
-        sceneHeadingCount++;
-        continue;
-      }
-      if (transPat.hasMatch(line) || line == 'FADE IN:' || line == 'FADE OUT.') {
-        transitionCount++;
-        continue;
-      }
-      if (charPat.hasMatch(line) &&
-          !line.startsWith('CHAPTER ') &&
-          !line.startsWith('ACT ') &&
-          !line.startsWith('SCENE ') &&
-          i + 1 < lines.length) {
-        final next = lines[i + 1];
-        final nextIsUpper =
-            next == next.toUpperCase() && RegExp(r'[A-Z]').hasMatch(next);
-        if (!nextIsUpper && !scenePat.hasMatch(next)) {
-          charDialoguePairs++;
-        }
-      }
-    }
-
-    if (metaCount >= 2) return true;
-    if (sceneHeadingCount >= 1 &&
-        (charDialoguePairs >= 1 ||
-            transitionCount >= 1 ||
-            sceneHeadingCount >= 2)) {
-      return true;
-    }
-    if (charDialoguePairs >= 2) return true;
-    return false;
-  }
-
   String _smartAutoFormatScreenplayText(String raw) {
     final rawLines = raw.split(RegExp(r'\r?\n'));
     final out = <String>[];
@@ -1227,59 +1164,124 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     return out.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
   }
 
-  Future<String?> _maybeAutoFormatImportedText(String rawText) async {
-    final trimmed = rawText.trim();
-    if (trimmed.isEmpty) return rawText;
-    if (_looksLikeFormattedScreenplay(trimmed)) {
-      return rawText;
-    }
-    if (!mounted) return null;
-
+  Future<void> _showImportModeDialog() async {
     final isPro = widget.monetization.isPro;
-    final choice = await showDialog<bool>(
+    final cs = Theme.of(context).colorScheme;
+    final mode = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Unformatted Text Detected'),
-        content: Text(
-          isPro
-              ? 'This upload looks like plain unformatted text. Run Smart Auto-Format to structure scene headings, character cues, and dialogue?'
-              : 'This upload looks like plain unformatted text. Watch a short ad to run Smart Auto-Format (structures scenes, characters & dialogue), or import as raw text.',
+        title: const Text(
+          'Import Script',
+          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Choose how DraftLine should process your file:',
+              style: TextStyle(
+                fontSize: 13,
+                color: cs.onSurface.withValues(alpha: 0.72),
+              ),
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton(
+              onPressed: () => Navigator.of(ctx).pop('formatted'),
+              style: OutlinedButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.all(14),
+                side: BorderSide(color: cs.outline),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Row(
+                    children: [
+                      Icon(Icons.description_outlined, size: 18),
+                      SizedBox(width: 8),
+                      Text(
+                        'Formatted Screenplay',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Fountain (.fountain) or WGA PDF — imports scenes directly',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: cs.onSurface.withValues(alpha: 0.65),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            FilledButton(
+              onPressed: () => Navigator.of(ctx).pop('plain'),
+              style: FilledButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.all(14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.auto_fix_high, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isPro
+                              ? 'Plain Text (Auto-Format)'
+                              : 'Plain Text (Auto-Format • Ad)',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    isPro
+                        ? 'Unformatted .txt or .pdf — structures scenes, characters & dialogue'
+                        : 'Unformatted .txt or .pdf — watch a short ad to auto-format into screenplay',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: cs.onPrimary.withValues(alpha: 0.85),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('Import Raw'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: Text(isPro ? 'Auto-Format' : 'Auto-Format (Watch Ad)'),
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
           ),
         ],
       ),
     );
 
-    if (choice != true) {
-      return rawText;
-    }
-
-    if (!isPro) {
-      final allowed = await widget.monetization.authorizePdfExport();
-      if (!allowed) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Ad not completed — imported as raw text.'),
-            ),
-          );
-        }
-        return rawText;
-      }
-    }
-
-    return _smartAutoFormatScreenplayText(rawText);
+    if (mode == null || !mounted) return;
+    await _importScriptWithMode(isPlainText: mode == 'plain');
   }
 
-  Future<void> _importFountain() async {
+  Future<void> _importScriptWithMode({required bool isPlainText}) async {
     const typeGroup = XTypeGroup(
       label: 'Screenplay (.fountain, .pdf, .txt)',
       extensions: ['fountain', 'pdf', 'txt'],
@@ -1308,9 +1310,25 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       content = await File(file.path).readAsString();
     }
 
-    final checkedContent = await _maybeAutoFormatImportedText(content);
-    if (checkedContent == null || !mounted) return;
-    content = checkedContent;
+    if (isPlainText) {
+      if (!widget.monetization.isPro) {
+        final allowed = await widget.monetization.authorizePdfExport();
+        if (!allowed) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Watch the short reward clip to run Smart Auto-Format.',
+              ),
+            ),
+          );
+          return;
+        }
+      }
+      content = _smartAutoFormatScreenplayText(content);
+    }
+
+    if (!mounted) return;
 
     final fallbackTitle = file.name
         .replaceAll(RegExp(r'\.(fountain|pdf|txt)$', caseSensitive: false), '')
@@ -1395,11 +1413,6 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             tooltip: 'Studio Intro',
             icon: const Icon(Icons.play_circle_outline, size: 20),
             onPressed: _openStudioIntro,
-          ),
-          IconButton(
-            tooltip: 'Import .fountain / .pdf',
-            icon: const Icon(Icons.file_open_outlined, size: 20),
-            onPressed: _importFountain,
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12, left: 2),
@@ -1549,7 +1562,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                           ),
                         )
                       : ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 148),
                           itemCount: visibleScripts.length,
                           separatorBuilder: (_, __) => const SizedBox(height: 10),
                           itemBuilder: (context, idx) {
@@ -1729,15 +1742,39 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                 ),
               ],
             ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _createNewScript,
-        backgroundColor: cs.primary,
-        foregroundColor: cs.onPrimary,
-        icon: const Icon(Icons.add),
-        label: const Text(
-          'New Script',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
+      floatingActionButton: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          FloatingActionButton.extended(
+            heroTag: 'hub_import_fab',
+            onPressed: _showImportModeDialog,
+            backgroundColor: cs.surface,
+            foregroundColor: cs.onSurface,
+            elevation: 2,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: BorderSide(color: cs.outline),
+            ),
+            icon: const Icon(Icons.file_open_outlined, size: 19),
+            label: const Text(
+              'Import',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+          const SizedBox(height: 10),
+          FloatingActionButton.extended(
+            heroTag: 'hub_new_script_fab',
+            onPressed: _createNewScript,
+            backgroundColor: cs.primary,
+            foregroundColor: cs.onPrimary,
+            icon: const Icon(Icons.add),
+            label: const Text(
+              'New Script',
+              style: TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
       ),
     );
   }
