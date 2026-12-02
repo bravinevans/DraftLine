@@ -1055,6 +1055,230 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     return rawLines.join('\n');
   }
 
+  bool _looksLikeFormattedScreenplay(String text) {
+    final lines = text
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where((l) => l.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return true;
+
+    var metaCount = 0;
+    var sceneHeadingCount = 0;
+    var charDialoguePairs = 0;
+    var transitionCount = 0;
+
+    final metaPat = RegExp(
+      r'^(Title|Credit|Author|Source|Draft date|Contact|Copyright)\s*:',
+      caseSensitive: false,
+    );
+    final scenePat = RegExp(
+      r'^\.?(INT\.|EXT\.|INT\./EXT\.|I/E\.)(\s|$)',
+      caseSensitive: false,
+    );
+    final charPat = RegExp(r"^[A-Z][A-Z0-9 .'\-()]{1,34}$");
+    final transPat = RegExp(r'^[A-Z][A-Z\s]+TO:$');
+
+    for (var i = 0; i < lines.length; i++) {
+      final line = lines[i];
+      if (i < 12 && metaPat.hasMatch(line)) {
+        metaCount++;
+        continue;
+      }
+      if (scenePat.hasMatch(line)) {
+        sceneHeadingCount++;
+        continue;
+      }
+      if (transPat.hasMatch(line) || line == 'FADE IN:' || line == 'FADE OUT.') {
+        transitionCount++;
+        continue;
+      }
+      if (charPat.hasMatch(line) &&
+          !line.startsWith('CHAPTER ') &&
+          !line.startsWith('ACT ') &&
+          !line.startsWith('SCENE ') &&
+          i + 1 < lines.length) {
+        final next = lines[i + 1];
+        final nextIsUpper =
+            next == next.toUpperCase() && RegExp(r'[A-Z]').hasMatch(next);
+        if (!nextIsUpper && !scenePat.hasMatch(next)) {
+          charDialoguePairs++;
+        }
+      }
+    }
+
+    if (metaCount >= 2) return true;
+    if (sceneHeadingCount >= 1 &&
+        (charDialoguePairs >= 1 ||
+            transitionCount >= 1 ||
+            sceneHeadingCount >= 2)) {
+      return true;
+    }
+    if (charDialoguePairs >= 2) return true;
+    return false;
+  }
+
+  String _smartAutoFormatScreenplayText(String raw) {
+    final rawLines = raw.split(RegExp(r'\r?\n'));
+    final out = <String>[];
+
+    final looseScenePat = RegExp(
+      r'^(?:scene\s*\d+\s*[-:.]\s*)?(int|ext|int/ext|interior|exterior)\.?\s+(.+)$',
+      caseSensitive: false,
+    );
+    final inlineDialoguePat =
+        RegExp(r"^([A-Za-z][A-Za-z0-9 .'\-()]{1,28}):\s+(.+)$");
+    final standaloneCharPat = RegExp(r"^([A-Za-z][A-Za-z0-9 .'\-()]{1,28})$");
+    final transPat = RegExp(
+      r'^(cut to|smash cut to|dissolve to|fade in|fade out|fade to black):?\.?$',
+      caseSensitive: false,
+    );
+
+    void ensureBlankLine() {
+      if (out.isNotEmpty && out.last.isNotEmpty) {
+        out.add('');
+      }
+    }
+
+    for (var i = 0; i < rawLines.length; i++) {
+      final line = rawLines[i].trim();
+      if (line.isEmpty) {
+        if (out.isNotEmpty && out.last.isNotEmpty) out.add('');
+        continue;
+      }
+
+      // 1. Implicit or unpunctuated scene headings (e.g. "int subway car night")
+      final sm = looseScenePat.firstMatch(line);
+      if (sm != null && line.length <= 75 && !line.endsWith('.')) {
+        var prefix = sm.group(1)!.toUpperCase();
+        if (prefix == 'INTERIOR') prefix = 'INT';
+        if (prefix == 'EXTERIOR') prefix = 'EXT';
+        var rest = sm.group(2)!.trim().toUpperCase();
+        if (!RegExp(
+          r'\b(DAY|NIGHT|DAWN|DUSK|CONTINUOUS|LATER|MORNING|EVENING)\b',
+        ).hasMatch(rest)) {
+          rest = '$rest - DAY';
+        } else if (!rest.contains(' - ')) {
+          rest = rest.replaceFirstMapped(
+            RegExp(
+              r'\s+(DAY|NIGHT|DAWN|DUSK|CONTINUOUS|LATER|MORNING|EVENING)$',
+            ),
+            (m) => ' - ${m.group(1)}',
+          );
+        }
+        ensureBlankLine();
+        out.add('$prefix. $rest');
+        out.add('');
+        continue;
+      }
+
+      // 2. Transitions ("cut to:", "fade out")
+      final tm = transPat.firstMatch(line);
+      if (tm != null) {
+        var t = tm.group(1)!.toUpperCase();
+        if (t.endsWith('TO')) t = '$t:';
+        if (t == 'FADE IN') t = 'FADE IN:';
+        if (t == 'FADE OUT') t = 'FADE OUT.';
+        ensureBlankLine();
+        out.add(t);
+        out.add('');
+        continue;
+      }
+
+      // 3. Inline "CHARACTER: Dialogue" or "CHARACTER: (paren) Dialogue"
+      final dm = inlineDialoguePat.firstMatch(line);
+      if (dm != null && !line.toLowerCase().startsWith('http')) {
+        final speaker = dm.group(1)!.trim().toUpperCase();
+        var speech = dm.group(2)!.trim();
+        ensureBlankLine();
+        out.add(speaker);
+        final parenLead = RegExp(r'^(\([^)]+\))\s*(.+)$').firstMatch(speech);
+        if (parenLead != null) {
+          out.add(parenLead.group(1)!);
+          speech = parenLead.group(2)!;
+        }
+        out.add(speech);
+        out.add('');
+        continue;
+      }
+
+      // 4. Standalone character name on its own line followed immediately by dialogue
+      if (standaloneCharPat.hasMatch(line) &&
+          line.split(RegExp(r'\s+')).length <= 4 &&
+          !line.endsWith('.') &&
+          !line.endsWith('!') &&
+          !line.endsWith('?') &&
+          i + 1 < rawLines.length) {
+        final nextLine = rawLines[i + 1].trim();
+        if (nextLine.isNotEmpty &&
+            looseScenePat.firstMatch(nextLine) == null &&
+            inlineDialoguePat.firstMatch(nextLine) == null &&
+            nextLine.length <= 140) {
+          ensureBlankLine();
+          out.add(line.toUpperCase());
+          continue;
+        }
+      }
+
+      // 5. Regular action or continuation of dialogue
+      out.add(line);
+    }
+
+    return out.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
+  }
+
+  Future<String?> _maybeAutoFormatImportedText(String rawText) async {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return rawText;
+    if (_looksLikeFormattedScreenplay(trimmed)) {
+      return rawText;
+    }
+    if (!mounted) return null;
+
+    final isPro = widget.monetization.isPro;
+    final choice = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Unformatted Text Detected'),
+        content: Text(
+          isPro
+              ? 'This upload looks like plain unformatted text. Run Smart Auto-Format to structure scene headings, character cues, and dialogue?'
+              : 'This upload looks like plain unformatted text. Watch a short ad to run Smart Auto-Format (structures scenes, characters & dialogue), or import as raw text.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Import Raw'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isPro ? 'Auto-Format' : 'Auto-Format (Watch Ad)'),
+          ),
+        ],
+      ),
+    );
+
+    if (choice != true) {
+      return rawText;
+    }
+
+    if (!isPro) {
+      final allowed = await widget.monetization.authorizePdfExport();
+      if (!allowed) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Ad not completed — imported as raw text.'),
+            ),
+          );
+        }
+        return rawText;
+      }
+    }
+
+    return _smartAutoFormatScreenplayText(rawText);
+  }
+
   Future<void> _importFountain() async {
     const typeGroup = XTypeGroup(
       label: 'Screenplay (.fountain, .pdf, .txt)',
@@ -1083,6 +1307,10 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     } else {
       content = await File(file.path).readAsString();
     }
+
+    final checkedContent = await _maybeAutoFormatImportedText(content);
+    if (checkedContent == null || !mounted) return;
+    content = checkedContent;
 
     final fallbackTitle = file.name
         .replaceAll(RegExp(r'\.(fountain|pdf|txt)$', caseSensitive: false), '')
