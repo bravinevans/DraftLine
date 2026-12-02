@@ -32,6 +32,60 @@ class _ExportScreenState extends State<ExportScreen> {
 
   bool _includeTitlePage = true;
   bool _exporting = false;
+  String? _selectedSideCharacter;
+
+  String _baseCharacterName(String raw) {
+    return raw
+        .replaceAll(RegExp(r'\s*\([^)]*\)\s*$'), '')
+        .trim()
+        .toUpperCase();
+  }
+
+  Map<String, int> _characterSceneCounts() {
+    final counts = <String, int>{};
+    final seenInScene = <String>{};
+    for (final b in widget.script.blocks) {
+      if (b.type == BlockType.sceneHeading) {
+        seenInScene.clear();
+      } else if (b.type == BlockType.character) {
+        final name = _baseCharacterName(b.text);
+        if (name.isNotEmpty && seenInScene.add(name)) {
+          counts[name] = (counts[name] ?? 0) + 1;
+        }
+      }
+    }
+    return counts;
+  }
+
+  List<ScriptBlock> _filterBlocksForCharacterSides(String targetCharacter) {
+    final target = _baseCharacterName(targetCharacter);
+    final result = <ScriptBlock>[];
+    var currentScene = <ScriptBlock>[];
+    var sceneHasTarget = false;
+
+    void flushScene() {
+      if (currentScene.isNotEmpty && sceneHasTarget) {
+        result.addAll(currentScene);
+      }
+      currentScene = <ScriptBlock>[];
+      sceneHasTarget = false;
+    }
+
+    for (final b in widget.script.blocks) {
+      if (b.type == BlockType.sceneHeading) {
+        flushScene();
+        currentScene.add(b);
+      } else {
+        if (b.type == BlockType.character &&
+            _baseCharacterName(b.text) == target) {
+          sceneHasTarget = true;
+        }
+        currentScene.add(b);
+      }
+    }
+    flushScene();
+    return result;
+  }
 
   @override
   void initState() {
@@ -89,10 +143,15 @@ class _ExportScreenState extends State<ExportScreen> {
     }
   }
 
-  Future<void> _exportPdf() async {
+  Future<void> _exportPdf({
+    String? overrideTitle,
+    List<ScriptBlock>? overrideBlocks,
+  }) async {
+    final isSidesExport = overrideBlocks != null;
     setState(() => _exporting = true);
     try {
-      final permitted = await widget.monetization.authorizePdfExport();
+      final permitted =
+          isSidesExport ? true : await widget.monetization.authorizePdfExport();
       if (!permitted) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -104,7 +163,19 @@ class _ExportScreenState extends State<ExportScreen> {
         return;
       }
 
-      final current = _buildUpdatedScript();
+      final baseScript = _buildUpdatedScript();
+      final current = isSidesExport
+          ? baseScript.copyWith(
+              titlePage: TitlePageMeta(
+                title: overrideTitle ?? '${baseScript.title} — SIDES',
+                credit: baseScript.titlePage.credit,
+                author: baseScript.titlePage.author,
+                draftDate: baseScript.titlePage.draftDate,
+                contact: baseScript.titlePage.contact,
+              ),
+              blocks: overrideBlocks,
+            )
+          : baseScript;
       final watermark = widget.monetization.isPro ? _watermarkCtrl.text.trim() : null;
 
       final regFont = await _loadAssetFont('assets/fonts/CourierPrime-Regular.ttf');
@@ -189,6 +260,39 @@ class _ExportScreenState extends State<ExportScreen> {
     } finally {
       if (mounted) setState(() => _exporting = false);
     }
+  }
+
+  Future<void> _exportCharacterSides(String characterName) async {
+    if (!widget.monetization.isPro) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Character Sides PDF is a Pro Studio feature (\$2 Lifetime, zero ads).',
+          ),
+        ),
+      );
+      return;
+    }
+
+    final filteredBlocks = _filterBlocksForCharacterSides(characterName);
+    if (filteredBlocks.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No scenes found with dialogue for $characterName.'),
+        ),
+      );
+      return;
+    }
+
+    final baseTitle = _titleCtrl.text.trim().isEmpty
+        ? widget.script.title
+        : _titleCtrl.text.trim().toUpperCase();
+    await _exportPdf(
+      overrideTitle: '$baseTitle — $characterName SIDES',
+      overrideBlocks: filteredBlocks,
+    );
   }
 
   @override
@@ -378,9 +482,139 @@ class _ExportScreenState extends State<ExportScreen> {
             title: 'Final Draft (.fdx)',
             subtitle: isPro
                 ? 'Industry-standard Final Draft 11/12 XML with scene & revision tags'
-                : 'Pro Studio feature — Final Draft 11/12 XML export',
+                : 'Pro Studio only — Final Draft 11/12 XML (No ads)',
             badge: isPro ? '.FDX' : 'PRO • .FDX',
             onTap: _exporting ? null : _exportFdx,
+          ),
+          const SizedBox(height: 10),
+          Builder(
+            builder: (context) {
+              final charCounts = _characterSceneCounts();
+              final characters = charCounts.keys.toList();
+              final activeChar = characters.contains(_selectedSideCharacter)
+                  ? _selectedSideCharacter
+                  : (characters.isNotEmpty ? characters.first : null);
+
+              return Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: cs.outline),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Character Sides (PDF)',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Pro Studio only — Audition & table-read PDF filtered to one character',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: cs.onSurface.withValues(alpha: 0.65),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            border: Border.all(color: cs.outline),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            isPro ? 'SIDES' : 'PRO • SIDES',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    if (characters.isEmpty)
+                      Text(
+                        'Add character cues to your script to export Character Sides.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontStyle: FontStyle.italic,
+                          color: cs.onSurface.withValues(alpha: 0.6),
+                        ),
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 10),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: cs.outline),
+                              ),
+                              child: DropdownButtonHideUnderline(
+                                child: DropdownButton<String>(
+                                  value: activeChar,
+                                  isExpanded: true,
+                                  items: characters.map((name) {
+                                    final count = charCounts[name] ?? 0;
+                                    return DropdownMenuItem<String>(
+                                      value: name,
+                                      child: Text(
+                                        '$name ($count ${count == 1 ? 'scene' : 'scenes'})',
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontFamily: 'CourierPrime',
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    );
+                                  }).toList(),
+                                  onChanged: _exporting
+                                      ? null
+                                      : (val) => setState(
+                                            () => _selectedSideCharacter = val,
+                                          ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          FilledButton.icon(
+                            onPressed: (_exporting || activeChar == null)
+                                ? null
+                                : () => _exportCharacterSides(activeChar),
+                            icon: const Icon(Icons.ios_share, size: 17),
+                            label: const Text(
+                              'Sides PDF',
+                              style: TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
         ],
       ),

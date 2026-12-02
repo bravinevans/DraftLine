@@ -39,3 +39,9 @@
    - *Fix:* Hooked `_maybeAutoFormatImportedText(content)` right before `final fallbackTitle = file.name` so both `.pdf` and `.txt` uploads pass through format detection cleanly.
 7. **Character Sides Filtered PDF Export (`export_screen.dart`)**
    - *Patch:* Added character extraction (normalizing `(V.O.)` / `(CONT'D)` extensions), scene-level filtering, and Pro-only `Character Sides PDF` export card in `ExportScreen`.
+8. **Character Sides Export & Exact Anchor Patch (`export_screen.dart`)**
+   - *Error:* Earlier heuristic widget-tree regexes failed with `AssertionError` before inspecting `export_screen.dart`, and calling `_buildUpdatedScript()` blindly would have saved filtered sides blocks over the full screenplay.
+   - *Fix:* Read `export_screen.dart` directly, patched exact string anchors, saved metadata via `baseScript = _buildUpdatedScript()` before applying `overrideBlocks` in memory only, and matched `_ExportTile` neutral container styling.
+9. **Unescaped `$2` Inside `const SnackBar` (`export_screen.dart`)**
+   - *Error:* `missing_identifier` and `invalid_constant` at line 271 because `r'''...'''` wrote unescaped `$2` into a single-quoted Dart `const` string.
+   - *Fix:* Escaped the literal dollar sign as `\$2` and verified with `flutter analyze`.
