@@ -1,3 +1,4 @@
+import '../widgets/draftline_logo.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
@@ -1472,15 +1473,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         elevation: 0,
         title: Row(
           children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: Image.asset(
-                'assets/icon/draftline_icon_c.png',
-                width: 32,
-                height: 32,
-                fit: BoxFit.cover,
-              ),
-            ),
+            const DraftLineLogoMark(size: 34),
             const SizedBox(width: 10),
             const Text(
               'DraftLine',

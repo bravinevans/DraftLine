@@ -1,3 +1,4 @@
+import '../widgets/draftline_logo.dart';
 import 'package:material_ui/material_ui.dart';
 
 class StudioIntroScreen extends StatefulWidget {
@@ -49,14 +50,7 @@ class _StudioIntroScreenState extends State<StudioIntroScreen> {
                 children: [
                   Row(
                     children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(7),
-                        child: Image.asset(
-                          'assets/icon/draftline_icon_c.png',
-                          width: 28,
-                          height: 28,
-                        ),
-                      ),
+                      const DraftLineLogoMark(size: 30),
                       const SizedBox(width: 8),
                       const Text(
                         'DraftLine',
