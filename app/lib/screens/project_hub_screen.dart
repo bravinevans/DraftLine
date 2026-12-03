@@ -315,33 +315,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                     ),
                   ),
                   const SizedBox(height: 10),
-                  if (!isPreview)
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton(
-                        onPressed: () async {
-                          Navigator.pop(ctx);
-                          await widget.monetization.startPreview();
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  '15-minute Pro Studio preview activated. Tap PRO PREVIEW anytime to end or upgrade.',
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                        ),
-                        child: const Text(
-                          'Try 15-Minute Free Pro Preview',
-                          style: TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    )
-                  else
+                  if (isPreview)
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton(
@@ -355,6 +329,53 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                         child: const Text(
                           'End Preview (Return to Free Tier)',
                           style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    )
+                  else if (widget.monetization.canStartPreview)
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await widget.monetization.startPreview();
+                          if (mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  '5-minute one-time Pro Studio preview activated. Tap PRO PREVIEW anytime to end or upgrade.',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                        ),
+                        child: const Text(
+                          'Try 5-Minute Free Pro Preview (One-Time)',
+                          style: TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    )
+                  else
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cs.onSurface.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: cs.outline),
+                      ),
+                      child: Text(
+                        'One-time 5-minute Pro preview used. Unlock Lifetime Pro above for permanent access.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurface.withValues(alpha: 0.65),
                         ),
                       ),
                     ),
@@ -705,8 +726,9 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
   }
 
   void _parsePdfContentStream(
-    String contentStream,
-    StringBuffer out, {
+    String contentStream, {
+    required int pageIndex,
+    required List<_PdfTextRun> runs,
     required Map<String, int> fontResToObj,
     required Map<int, int> fontObjToCmapObj,
     required Map<int, Map<int, String>> cmapByObj,
@@ -715,7 +737,8 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     final len = contentStream.length;
     var i = 0;
     var inText = false;
-    double? lastY;
+    var curX = 0.0;
+    var curY = 0.0;
     String? activeFontRes;
     final operands = <Object>[];
 
@@ -781,6 +804,27 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       }
       if (i < len && contentStream[i] == '>') i++;
       return _decodePdfHexString(hex.toString(), currentCmap());
+    }
+
+    void emitOperandsText() {
+      final chunk = StringBuffer();
+      for (final op in operands) {
+        if (op is String && !op.startsWith('/')) {
+          chunk.write(op);
+        }
+      }
+      final text = chunk.toString();
+      if (text.isNotEmpty) {
+        runs.add(
+          _PdfTextRun(
+            pageIndex: pageIndex,
+            x: curX,
+            y: curY,
+            text: text,
+          ),
+        );
+        curX += text.length * 6.0;
+      }
     }
 
     while (i < len) {
@@ -860,13 +904,14 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       final tok = contentStream.substring(tokStart, i);
       if (tok == 'BT') {
         inText = true;
+        curX = 0.0;
+        curY = 0.0;
         operands.clear();
         continue;
       }
       if (tok == 'ET') {
         inText = false;
         operands.clear();
-        out.write('\n\n');
         continue;
       }
       if (!inText) continue;
@@ -883,38 +928,22 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           activeFontRes = fOp.substring(1);
         }
       } else if (tok == 'Tj' || tok == 'TJ') {
-        for (final op in operands) {
-          if (op is String && !op.startsWith('/')) out.write(op);
-        }
+        emitOperandsText();
       } else if (tok == "'" || tok == '"') {
-        out.writeln();
-        for (final op in operands) {
-          if (op is String && !op.startsWith('/')) out.write(op);
-        }
+        curY -= 12.0;
+        emitOperandsText();
       } else if (tok == 'T*') {
-        out.writeln();
+        curY -= 12.0;
       } else if ((tok == 'Td' || tok == 'TD') && operands.length >= 2) {
+        final dx = operands[operands.length - 2];
         final dy = operands[operands.length - 1];
-        if (dy is double) {
-          if (dy.abs() > 18.0) {
-            out.write('\n\n');
-          } else if (dy.abs() > 1.0) {
-            out.writeln();
-          }
-        }
+        if (dx is double) curX += dx;
+        if (dy is double) curY += dy;
       } else if (tok == 'Tm' && operands.length >= 6) {
+        final xVal = operands[operands.length - 2];
         final yVal = operands[operands.length - 1];
-        if (yVal is double) {
-          if (lastY != null) {
-            final dy = (yVal - lastY).abs();
-            if (dy > 18.0) {
-              out.write('\n\n');
-            } else if (dy > 1.5) {
-              out.writeln();
-            }
-          }
-          lastY = yVal;
-        }
+        if (xVal is double) curX = xVal;
+        if (yVal is double) curY = yVal;
       }
       operands.clear();
     }
@@ -1010,11 +1039,12 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       }
     }
 
-    final buf = StringBuffer();
-    for (final cs in contentStreams) {
+    final runs = <_PdfTextRun>[];
+    for (var pIdx = 0; pIdx < contentStreams.length; pIdx++) {
       _parsePdfContentStream(
-        cs,
-        buf,
+        contentStreams[pIdx],
+        pageIndex: pIdx,
+        runs: runs,
         fontResToObj: fontResToObj,
         fontObjToCmapObj: fontObjToCmapObj,
         cmapByObj: cmapByObj,
@@ -1022,13 +1052,66 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       );
     }
 
-    // Clean standalone page numbers and recover WGA title-page metadata if present before first scene heading
-    final rawLines = buf
-        .toString()
-        .split(RegExp(r'\r?\n'))
-        .map((l) => l.trim())
-        .where((l) => !RegExp(r'^\d+\.$').hasMatch(l))
-        .toList();
+    // Reconstruct horizontal lines per page by clustering runs with matching Y baselines
+    final rawLines = <String>[];
+    for (var pIdx = 0; pIdx < contentStreams.length; pIdx++) {
+      final pageRuns = runs.where((r) => r.pageIndex == pIdx).toList();
+      if (pageRuns.isEmpty) continue;
+
+      final lineClusters = <List<_PdfTextRun>>[];
+      for (final run in pageRuns) {
+        List<_PdfTextRun>? matchedCluster;
+        for (final cluster in lineClusters) {
+          if ((run.y - cluster.first.y).abs() <= 2.5) {
+            matchedCluster = cluster;
+            break;
+          }
+        }
+        if (matchedCluster != null) {
+          matchedCluster.add(run);
+        } else {
+          lineClusters.add([run]);
+        }
+      }
+
+      // Sort lines top-to-bottom (higher PDF Y is higher on the page)
+      lineClusters.sort((a, b) => b.first.y.compareTo(a.first.y));
+
+      if (rawLines.isNotEmpty) {
+        rawLines.add('');
+      }
+
+      double? prevLineY;
+      for (final cluster in lineClusters) {
+        cluster.sort((a, b) => a.x.compareTo(b.x));
+        final lineY = cluster.first.y;
+        if (prevLineY != null && (prevLineY - lineY) > 19.0) {
+          rawLines.add('');
+        }
+        prevLineY = lineY;
+
+        final lineBuf = StringBuffer();
+        for (final r in cluster) {
+          final part = r.text.trim();
+          if (part.isEmpty) continue;
+          if (lineBuf.isEmpty) {
+            lineBuf.write(part);
+          } else {
+            final cur = lineBuf.toString();
+            final noSpaceBefore = RegExp(r'^[,.;:!?)\]]').hasMatch(part);
+            final noSpaceAfter = cur.endsWith('(') || cur.endsWith('[');
+            if (!noSpaceBefore && !noSpaceAfter) {
+              lineBuf.write(' ');
+            }
+            lineBuf.write(part);
+          }
+        }
+        final assembled = lineBuf.toString().trim();
+        if (assembled.isNotEmpty && !RegExp(r'^\d+\.$').hasMatch(assembled)) {
+          rawLines.add(assembled);
+        }
+      }
+    }
 
     final firstSceneIdx = rawLines.indexWhere(
       (l) => RegExp(r'^(INT\.|EXT\.|INT\./EXT\.|I/E\.)', caseSensitive: false).hasMatch(l),
@@ -1170,6 +1253,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     final mode = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
+        scrollable: true,
         title: const Text(
           'Import Script',
           style: TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
@@ -1856,4 +1940,18 @@ class _BrassBrad extends StatelessWidget {
       ),
     );
   }
+}
+
+class _PdfTextRun {
+  const _PdfTextRun({
+    required this.pageIndex,
+    required this.x,
+    required this.y,
+    required this.text,
+  });
+
+  final int pageIndex;
+  final double x;
+  final double y;
+  final String text;
 }

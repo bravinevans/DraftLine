@@ -47,3 +47,5 @@
    - *Fix:* Escaped the literal dollar sign as `\$2` and verified with `flutter analyze`.
 10. **Stacked Import FAB & Explicit Formatted vs. Plain Text Import Dialog (`project_hub_screen.dart`)**
    - *Change:* Moved the Import button out of the top AppBar into a stacked secondary FAB directly above `+ New Script` (with distinct `heroTag`s and `148px` bottom list padding), opening a clear choice dialog (`Formatted Screenplay` vs. `Plain Text (Auto-Format)`).
+11. **One-Time 5-Minute Pro Preview, Landscape Import Dialog & PDF Baseline Line Grouping**
+   - *Fix:* Updated `MonetizationService` to persist `hasUsedPreview` for a single 5-minute trial per install and properly set `_isLifetimePro = true` on IAP unlock; added `scrollable: true` to the `Import Script` `AlertDialog` to eliminate the 27px landscape overflow; replaced per-`ET` newlines in `_parsePdfContentStream` with `(pageIndex, y)` baseline clustering (`±2.5pt`) sorted by X-coordinate so words on the same PDF line reassemble cleanly.

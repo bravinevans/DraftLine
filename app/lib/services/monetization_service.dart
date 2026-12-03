@@ -13,21 +13,26 @@ class MonetizationService extends ChangeNotifier {
       'ca-app-pub-3940256099942544/5224354917';
 
   bool _isLifetimePro = false;
+  bool _hasUsedPreview = false;
   DateTime? _previewUntil;
 
   bool get isLifetimePro => _isLifetimePro;
+  bool get hasUsedPreview => _hasUsedPreview;
 
   bool get isPreviewActive {
     if (_isLifetimePro || _previewUntil == null) return false;
     return DateTime.now().isBefore(_previewUntil!);
   }
 
+  bool get canStartPreview =>
+      !_isLifetimePro && !isPreviewActive && !_hasUsedPreview;
+
   bool get _isPro => _isLifetimePro || isPreviewActive;
 
   String get previewRemainingLabel {
     if (!isPreviewActive) return '';
     final diff = _previewUntil!.difference(DateTime.now());
-    final mins = diff.inMinutes.clamp(1, 15);
+    final mins = diff.inMinutes.clamp(1, 5);
     return '$mins min left';
   }
 
@@ -46,6 +51,7 @@ class MonetizationService extends ChangeNotifier {
     try {
       await file.writeAsString(jsonEncode({
         'isLifetimePro': _isLifetimePro,
+        'hasUsedPreview': _hasUsedPreview,
         'previewUntilMs': _previewUntil?.millisecondsSinceEpoch,
       }));
     } catch (_) {}
@@ -58,6 +64,7 @@ class MonetizationService extends ChangeNotifier {
       if (await file.exists()) {
         final map = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
         _isLifetimePro = (map['isLifetimePro'] as bool?) ?? false;
+        _hasUsedPreview = (map['hasUsedPreview'] as bool?) ?? false;
         final untilMs = map['previewUntilMs'] as int?;
         if (untilMs != null) {
           final dt = DateTime.fromMillisecondsSinceEpoch(untilMs);
@@ -69,7 +76,9 @@ class MonetizationService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<void> startPreview({Duration duration = const Duration(minutes: 15)}) async {
+  Future<void> startPreview({Duration duration = const Duration(minutes: 5)}) async {
+    if (!canStartPreview) return;
+    _hasUsedPreview = true;
     _previewUntil = DateTime.now().add(duration);
     await _saveProState();
     notifyListeners();
@@ -128,7 +137,10 @@ class MonetizationService extends ChangeNotifier {
   }
 
   Future<void> unlockPro() async {
-    await startPreview();
+    _isLifetimePro = true;
+    _previewUntil = null;
+    await _saveProState();
+    notifyListeners();
   }
 
   Future<bool> purchaseLifetimePro() async {
