@@ -1315,20 +1315,97 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
   }
 
   String _smartAutoFormatScreenplayText(String raw) {
-    final rawLines = raw.split(RegExp(r'\r?\n'));
-    final out = <String>[];
+    final cleanedLines = raw
+        .split(RegExp(r'\r?\n'))
+        .map((l) => l.trim())
+        .where(
+          (l) => !RegExp(
+            r'^page\s+\d+(?:\s+of\s+\d+)?$',
+            caseSensitive: false,
+          ).hasMatch(l),
+        )
+        .toList();
 
     final looseScenePat = RegExp(
-      r'^(?:scene\s*\d+\s*[-:.]\s*)?(int|ext|int/ext|interior|exterior)\.?\s+(.+)$',
+      r'^(?:scene\s*\d+\s*[-:.]\s*)?(int|ext|int/ext|int\./ext|i/e|interior|exterior)\.?\s+(.+)$',
       caseSensitive: false,
     );
     final inlineDialoguePat =
         RegExp(r"^([A-Za-z][A-Za-z0-9 .'\-()]{1,28}):\s+(.+)$");
     final standaloneCharPat = RegExp(r"^([A-Za-z][A-Za-z0-9 .'\-()]{1,28})$");
     final transPat = RegExp(
-      r'^(cut to|smash cut to|dissolve to|fade in|fade out|fade to black):?\.?$',
+      r'^(cut to|cut to black|smash cut to|match cut to|jump cut to|dissolve to|wipe to|fade in|fade out|fade to|fade to black|iris in|iris out):?\.?$',
       caseSensitive: false,
     );
+    final metaHeaderPat = RegExp(
+      r'^(Title|Credit|Author|Source|Draft date|Contact):\s*(.+)$',
+      caseSensitive: false,
+    );
+
+    final metaLines = <String>[];
+    var bodyStart = 0;
+
+    // Preserve any existing Fountain Title Page key-value headers
+    while (bodyStart < cleanedLines.length) {
+      final l = cleanedLines[bodyStart];
+      if (l.isEmpty) {
+        bodyStart++;
+        continue;
+      }
+      if (metaHeaderPat.hasMatch(l)) {
+        metaLines.add(l);
+        bodyStart++;
+      } else {
+        break;
+      }
+    }
+
+    // Detect an unformatted title banner before the opening transition or scene
+    if (metaLines.isEmpty) {
+      final firstBodyIdx = cleanedLines.indexWhere(
+        (l) =>
+            l.isNotEmpty &&
+            (looseScenePat.hasMatch(l) || transPat.hasMatch(l)),
+      );
+      if (firstBodyIdx > 0) {
+        final preLines = cleanedLines
+            .sublist(0, firstBodyIdx)
+            .where((l) => l.isNotEmpty)
+            .toList();
+        if (preLines.length <= 3 &&
+            preLines.every((l) => !RegExp(r'[.!?]$').hasMatch(l))) {
+          var rawTitle = preLines.first;
+          rawTitle = rawTitle.replaceFirst(
+            RegExp(
+              r'\s*[-–—]\s*(unformatted|plain\s*text|sample|draft|screenplay).*$',
+              caseSensitive: false,
+            ),
+            '',
+          );
+          if (rawTitle.trim().isNotEmpty) {
+            metaLines.add('Title: ${rawTitle.trim().toUpperCase()}');
+          }
+          for (var k = 1; k < preLines.length; k++) {
+            final extra = preLines[k];
+            if (RegExp(r'^(written\s+by|by)\b', caseSensitive: false)
+                .hasMatch(extra)) {
+              metaLines.add('Credit: $extra');
+            } else if (metaLines.any((m) => m.startsWith('Credit:'))) {
+              metaLines.add('Author: $extra');
+            }
+          }
+          bodyStart = firstBodyIdx;
+        }
+      }
+    }
+
+    final out = <String>[];
+    if (metaLines.isNotEmpty) {
+      out.addAll(metaLines);
+      out.add('');
+    }
+
+    var inDialogue = false;
 
     void ensureBlankLine() {
       if (out.isNotEmpty && out.last.isNotEmpty) {
@@ -1336,19 +1413,29 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       }
     }
 
-    for (var i = 0; i < rawLines.length; i++) {
-      final line = rawLines[i].trim();
+    bool isBlockBoundary(String line) {
+      return line.isEmpty ||
+          looseScenePat.hasMatch(line) ||
+          transPat.hasMatch(line) ||
+          inlineDialoguePat.hasMatch(line);
+    }
+
+    for (var i = bodyStart; i < cleanedLines.length; i++) {
+      final line = cleanedLines[i];
       if (line.isEmpty) {
-        if (out.isNotEmpty && out.last.isNotEmpty) out.add('');
+        inDialogue = false;
+        ensureBlankLine();
         continue;
       }
 
-      // 1. Implicit or unpunctuated scene headings (e.g. "int subway car night")
+      // 1. Implicit or unpunctuated scene headings (e.g. "int harbor terminal night")
       final sm = looseScenePat.firstMatch(line);
       if (sm != null && line.length <= 75 && !line.endsWith('.')) {
+        inDialogue = false;
         var prefix = sm.group(1)!.toUpperCase();
         if (prefix == 'INTERIOR') prefix = 'INT';
         if (prefix == 'EXTERIOR') prefix = 'EXT';
+        if (prefix == 'INT/EXT') prefix = 'INT./EXT';
         var rest = sm.group(2)!.trim().toUpperCase();
         if (!RegExp(
           r'\b(DAY|NIGHT|DAWN|DUSK|CONTINUOUS|LATER|MORNING|EVENING)\b',
@@ -1368,13 +1455,15 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         continue;
       }
 
-      // 2. Transitions ("cut to:", "fade out")
+      // 2. Transitions ("cut to", "fade in", "fade out")
       final tm = transPat.firstMatch(line);
       if (tm != null) {
+        inDialogue = false;
         var t = tm.group(1)!.toUpperCase();
         if (t.endsWith('TO')) t = '$t:';
         if (t == 'FADE IN') t = 'FADE IN:';
         if (t == 'FADE OUT') t = 'FADE OUT.';
+        if (t == 'CUT TO BLACK') t = 'CUT TO BLACK.';
         ensureBlankLine();
         out.add(t);
         out.add('');
@@ -1394,7 +1483,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           speech = parenLead.group(2)!;
         }
         out.add(speech);
-        out.add('');
+        inDialogue = true;
         continue;
       }
 
@@ -1404,20 +1493,32 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           !line.endsWith('.') &&
           !line.endsWith('!') &&
           !line.endsWith('?') &&
-          i + 1 < rawLines.length) {
-        final nextLine = rawLines[i + 1].trim();
-        if (nextLine.isNotEmpty &&
-            looseScenePat.firstMatch(nextLine) == null &&
-            inlineDialoguePat.firstMatch(nextLine) == null &&
-            nextLine.length <= 140) {
+          i + 1 < cleanedLines.length) {
+        final nextLine = cleanedLines[i + 1];
+        if (!isBlockBoundary(nextLine) && nextLine.length <= 140) {
           ensureBlankLine();
           out.add(line.toUpperCase());
+          inDialogue = true;
           continue;
         }
       }
 
-      // 5. Regular action or continuation of dialogue
-      out.add(line);
+      // 5. Parenthetical inside an active dialogue block
+      if (inDialogue && line.startsWith('(') && line.endsWith(')')) {
+        out.add(line);
+        continue;
+      }
+
+      // 6. Regular action or continuation of dialogue (merge soft-wrapped lines)
+      if (out.isNotEmpty &&
+          out.last.isNotEmpty &&
+          !(inDialogue &&
+              (out.last == out.last.toUpperCase() ||
+                  (out.last.startsWith('(') && out.last.endsWith(')'))))) {
+        out[out.length - 1] = '${out.last} $line';
+      } else {
+        out.add(line);
+      }
     }
 
     return out.join('\n').replaceAll(RegExp(r'\n{3,}'), '\n\n').trim();
