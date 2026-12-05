@@ -738,8 +738,12 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     final len = contentStream.length;
     var i = 0;
     var inText = false;
-    var curX = 0.0;
-    var curY = 0.0;
+    var ctm = _PdfMatrix.identity;
+    final ctmStack = <_PdfMatrix>[];
+    var tm = _PdfMatrix.identity;
+    var tlm = _PdfMatrix.identity;
+    var fontSize = 12.0;
+    var leading = 14.0;
     String? activeFontRes;
     final operands = <Object>[];
 
@@ -769,6 +773,18 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         c == 125 ||
         c == 47 ||
         c == 37;
+
+    double? opNum(int idx) {
+      if (idx < 0 || idx >= operands.length) return null;
+      final v = operands[idx];
+      return v is double ? v : null;
+    }
+
+    void moveTextLine(double tx, double ty) {
+      final td = _PdfMatrix(1, 0, 0, 1, tx, ty);
+      tlm = td.multiply(tlm);
+      tm = tlm;
+    }
 
     String readLiteral() {
       i++;
@@ -807,6 +823,27 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       return _decodePdfHexString(hex.toString(), currentCmap());
     }
 
+    void emitText(String text) {
+      if (text.isEmpty) return;
+      final combined = tm.multiply(ctm);
+      final (devX, devY) = combined.transformPoint(0.0, 0.0);
+      final effectiveSize =
+          (fontSize * combined.scaleY).abs().clamp(4.0, 72.0);
+      final advanceLocal = text.length * fontSize * 0.52;
+      final (endDevX, _) = combined.transformPoint(advanceLocal, 0.0);
+      runs.add(
+        _PdfTextRun(
+          pageIndex: pageIndex,
+          x: devX,
+          endX: endDevX >= devX ? endDevX : devX + advanceLocal,
+          y: devY,
+          fontSize: effectiveSize,
+          text: text,
+        ),
+      );
+      tm = _PdfMatrix(1, 0, 0, 1, advanceLocal, 0).multiply(tm);
+    }
+
     void emitOperandsText() {
       final chunk = StringBuffer();
       for (final op in operands) {
@@ -814,18 +851,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           chunk.write(op);
         }
       }
-      final text = chunk.toString();
-      if (text.isNotEmpty) {
-        runs.add(
-          _PdfTextRun(
-            pageIndex: pageIndex,
-            x: curX,
-            y: curY,
-            text: text,
-          ),
-        );
-        curX += text.length * 6.0;
-      }
+      emitText(chunk.toString());
     }
 
     while (i < len) {
@@ -843,8 +869,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         continue;
       }
       if (c == 40) {
-        final str = readLiteral();
-        if (inText) operands.add(str);
+        operands.add(readLiteral());
         continue;
       }
       if (c == 60) {
@@ -852,8 +877,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           i += 2;
           continue;
         }
-        final str = readHex();
-        if (inText) operands.add(str);
+        operands.add(readHex());
         continue;
       }
       if (c == 62) {
@@ -862,20 +886,41 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       }
       if (c == 91) {
         i++;
-        final parts = <String>[];
+        final parts = StringBuffer();
         while (i < len && contentStream.codeUnitAt(i) != 93) {
           final ac = contentStream.codeUnitAt(i);
-          if (ac == 40) {
-            parts.add(readLiteral());
+          if (isWs(ac)) {
+            i++;
+          } else if (ac == 40) {
+            parts.write(readLiteral());
           } else if (ac == 60 &&
               !(i + 1 < len && contentStream.codeUnitAt(i + 1) == 60)) {
-            parts.add(readHex());
+            parts.write(readHex());
           } else {
-            i++;
+            final numStart = i;
+            while (i < len &&
+                !isWs(contentStream.codeUnitAt(i)) &&
+                !isDelim(contentStream.codeUnitAt(i))) {
+              i++;
+            }
+            if (i == numStart) {
+              i++;
+            } else {
+              final kern = double.tryParse(
+                contentStream.substring(numStart, i),
+              );
+              // Negative TJ kerning <= -120 thousandths of an em represents a word space
+              if (kern != null &&
+                  kern <= -120.0 &&
+                  parts.isNotEmpty &&
+                  !parts.toString().endsWith(' ')) {
+                parts.write(' ');
+              }
+            }
           }
         }
         if (i < len && contentStream.codeUnitAt(i) == 93) i++;
-        if (inText) operands.add(parts.join());
+        operands.add(parts.toString());
         continue;
       }
       if (c == 47) {
@@ -886,9 +931,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             !isDelim(contentStream.codeUnitAt(i))) {
           i++;
         }
-        if (inText) {
-          operands.add('/${contentStream.substring(nameStart, i)}');
-        }
+        operands.add('/${contentStream.substring(nameStart, i)}');
         continue;
       }
 
@@ -903,19 +946,6 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         continue;
       }
       final tok = contentStream.substring(tokStart, i);
-      if (tok == 'BT') {
-        inText = true;
-        curX = 0.0;
-        curY = 0.0;
-        operands.clear();
-        continue;
-      }
-      if (tok == 'ET') {
-        inText = false;
-        operands.clear();
-        continue;
-      }
-      if (!inText) continue;
 
       final numVal = double.tryParse(tok);
       if (numVal != null) {
@@ -923,28 +953,81 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         continue;
       }
 
-      if (tok == 'Tf' && operands.length >= 2) {
-        final fOp = operands[operands.length - 2];
-        if (fOp is String && fOp.startsWith('/')) {
-          activeFontRes = fOp.substring(1);
+      if (tok == 'q') {
+        ctmStack.add(ctm);
+      } else if (tok == 'Q') {
+        if (ctmStack.isNotEmpty) {
+          ctm = ctmStack.removeLast();
         }
-      } else if (tok == 'Tj' || tok == 'TJ') {
-        emitOperandsText();
-      } else if (tok == "'" || tok == '"') {
-        curY -= 12.0;
-        emitOperandsText();
-      } else if (tok == 'T*') {
-        curY -= 12.0;
-      } else if ((tok == 'Td' || tok == 'TD') && operands.length >= 2) {
-        final dx = operands[operands.length - 2];
-        final dy = operands[operands.length - 1];
-        if (dx is double) curX += dx;
-        if (dy is double) curY += dy;
-      } else if (tok == 'Tm' && operands.length >= 6) {
-        final xVal = operands[operands.length - 2];
-        final yVal = operands[operands.length - 1];
-        if (xVal is double) curX = xVal;
-        if (yVal is double) curY = yVal;
+      } else if (tok == 'cm' && operands.length >= 6) {
+        final a = opNum(operands.length - 6);
+        final b = opNum(operands.length - 5);
+        final cVal = opNum(operands.length - 4);
+        final d = opNum(operands.length - 3);
+        final e = opNum(operands.length - 2);
+        final f = opNum(operands.length - 1);
+        if (a != null &&
+            b != null &&
+            cVal != null &&
+            d != null &&
+            e != null &&
+            f != null) {
+          ctm = _PdfMatrix(a, b, cVal, d, e, f).multiply(ctm);
+        }
+      } else if (tok == 'BT') {
+        inText = true;
+        tm = _PdfMatrix.identity;
+        tlm = _PdfMatrix.identity;
+      } else if (tok == 'ET') {
+        inText = false;
+      } else if (inText) {
+        if (tok == 'Tf' && operands.length >= 2) {
+          final fOp = operands[operands.length - 2];
+          final szOp = opNum(operands.length - 1);
+          if (fOp is String && fOp.startsWith('/')) {
+            activeFontRes = fOp.substring(1);
+          }
+          if (szOp != null && szOp.abs() > 0.1) {
+            fontSize = szOp.abs();
+          }
+        } else if (tok == 'TL' && operands.isNotEmpty) {
+          final lOp = opNum(operands.length - 1);
+          if (lOp != null) leading = lOp;
+        } else if (tok == 'Tj' || tok == 'TJ') {
+          emitOperandsText();
+        } else if (tok == "'" && operands.isNotEmpty) {
+          moveTextLine(0.0, -leading);
+          emitOperandsText();
+        } else if (tok == '"' && operands.length >= 3) {
+          moveTextLine(0.0, -leading);
+          final strOp = operands.last;
+          if (strOp is String && !strOp.startsWith('/')) {
+            emitText(strOp);
+          }
+        } else if (tok == 'T*') {
+          moveTextLine(0.0, -leading);
+        } else if ((tok == 'Td' || tok == 'TD') && operands.length >= 2) {
+          final tx = opNum(operands.length - 2) ?? 0.0;
+          final ty = opNum(operands.length - 1) ?? 0.0;
+          if (tok == 'TD') leading = -ty;
+          moveTextLine(tx, ty);
+        } else if (tok == 'Tm' && operands.length >= 6) {
+          final a = opNum(operands.length - 6);
+          final b = opNum(operands.length - 5);
+          final cVal = opNum(operands.length - 4);
+          final d = opNum(operands.length - 3);
+          final e = opNum(operands.length - 2);
+          final f = opNum(operands.length - 1);
+          if (a != null &&
+              b != null &&
+              cVal != null &&
+              d != null &&
+              e != null &&
+              f != null) {
+            tm = _PdfMatrix(a, b, cVal, d, e, f);
+            tlm = tm;
+          }
+        }
       }
       operands.clear();
     }
@@ -956,12 +1039,15 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     final fontObjToCmapObj = <int, int>{};
     final cmapByObj = <int, Map<int, String>>{};
     final mergedCmap = <int, String>{};
-    final contentStreams = <String>[];
+    final streamByObj = <int, String>{};
+    final streamObjOrder = <int>[];
+    final pageContentObjLists = <List<int>>[];
 
-    // Map /Font << /F1 10 0 R >> resource entries across the PDF
     for (final fm in RegExp(r'/Font\s*<<([\s\S]*?)>>').allMatches(rawLatin)) {
       final dictBody = fm.group(1) ?? '';
-      for (final entry in RegExp(r'/([A-Za-z0-9_.-]+)\s+(\d+)\s+\d+\s+R').allMatches(dictBody)) {
+      for (final entry in RegExp(
+        r'/([A-Za-z0-9_.-]+)\s+(\d+)\s+\d+\s+R',
+      ).allMatches(dictBody)) {
         final resName = entry.group(1);
         final objId = int.tryParse(entry.group(2) ?? '');
         if (resName != null && objId != null) {
@@ -970,8 +1056,9 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       }
     }
 
-    // Parse indirect PDF objects (`N 0 obj ... endobj`) to extract /ToUnicode CMaps and page content streams
-    final objMatches = RegExp(r'(\d+)\s+\d+\s+obj\b').allMatches(rawLatin).toList();
+    final objMatches = RegExp(
+      r'(\d+)\s+\d+\s+obj\b',
+    ).allMatches(rawLatin).toList();
     for (var idx = 0; idx < objMatches.length; idx++) {
       final m = objMatches[idx];
       final objNum = int.tryParse(m.group(1) ?? '') ?? -1;
@@ -979,13 +1066,41 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       final endObjIdx = rawLatin.indexOf('endobj', objStart);
       final objEnd = endObjIdx != -1
           ? endObjIdx
-          : (idx + 1 < objMatches.length ? objMatches[idx + 1].start : rawLatin.length);
+          : (idx + 1 < objMatches.length
+              ? objMatches[idx + 1].start
+              : rawLatin.length);
       if (objEnd <= objStart) continue;
 
       final objHeaderAndBody = rawLatin.substring(objStart, objEnd);
 
-      // Record /ToUnicode reference on Font objects
-      final tuMatch = RegExp(r'/ToUnicode\s+(\d+)\s+\d+\s+R').firstMatch(objHeaderAndBody);
+      // Capture /Type /Page objects and their /Contents stream object IDs
+      if (RegExp(r'/Type\s*/Page\b(?!s)').hasMatch(objHeaderAndBody)) {
+        final singleRef = RegExp(
+          r'/Contents\s+(\d+)\s+\d+\s+R',
+        ).firstMatch(objHeaderAndBody);
+        final arrayRef = RegExp(
+          r'/Contents\s*\[([\s\S]*?)\]',
+        ).firstMatch(objHeaderAndBody);
+        final refs = <int>[];
+        if (singleRef != null) {
+          final id = int.tryParse(singleRef.group(1) ?? '');
+          if (id != null) refs.add(id);
+        } else if (arrayRef != null) {
+          for (final rm in RegExp(
+            r'(\d+)\s+\d+\s+R',
+          ).allMatches(arrayRef.group(1) ?? '')) {
+            final id = int.tryParse(rm.group(1) ?? '');
+            if (id != null) refs.add(id);
+          }
+        }
+        if (refs.isNotEmpty) {
+          pageContentObjLists.add(refs);
+        }
+      }
+
+      final tuMatch = RegExp(
+        r'/ToUnicode\s+(\d+)\s+\d+\s+R',
+      ).firstMatch(objHeaderAndBody);
       if (tuMatch != null && objNum != -1) {
         final tuObj = int.tryParse(tuMatch.group(1) ?? '');
         if (tuObj != null) {
@@ -993,10 +1108,11 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         }
       }
 
-      // Check for stream inside this object
       final sRel = objHeaderAndBody.indexOf('stream');
       if (sRel == -1) continue;
-      if (sRel >= 3 && objHeaderAndBody.substring(sRel - 3, sRel) == 'end') continue;
+      if (sRel >= 3 && objHeaderAndBody.substring(sRel - 3, sRel) == 'end') {
+        continue;
+      }
 
       final dictPart = objHeaderAndBody.substring(0, sRel);
       var dataStart = objStart + sRel + 6;
@@ -1023,12 +1139,17 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         } catch (_) {
           continue;
         }
-      } else if (!dictPart.contains('/DCTDecode') && !dictPart.contains('/JPXDecode')) {
-        decodedStream = latin1.decode(bytes.sublist(dataStart, dataEnd), allowInvalid: true);
+      } else if (!dictPart.contains('/DCTDecode') &&
+          !dictPart.contains('/JPXDecode')) {
+        decodedStream = latin1.decode(
+          bytes.sublist(dataStart, dataEnd),
+          allowInvalid: true,
+        );
       }
 
       if (decodedStream == null) continue;
-      if (decodedStream.contains('beginbfchar') || decodedStream.contains('beginbfrange')) {
+      if (decodedStream.contains('beginbfchar') ||
+          decodedStream.contains('beginbfrange')) {
         final map = <int, String>{};
         _parseToUnicodeCmap(decodedStream, map);
         if (map.isNotEmpty) {
@@ -1036,34 +1157,66 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           mergedCmap.addAll(map);
         }
       } else if (decodedStream.contains('BT')) {
-        contentStreams.add(decodedStream);
+        final key = objNum != -1 ? objNum : -(streamObjOrder.length + 1);
+        streamByObj[key] = decodedStream;
+        streamObjOrder.add(key);
+      }
+    }
+
+    // Group content streams by PDF Page so pages never interleave or reorder
+    final pagesStreams = <List<String>>[];
+    final usedStreamObjs = <int>{};
+    for (final objRefs in pageContentObjLists) {
+      final pageStreams = <String>[];
+      for (final ref in objRefs) {
+        final st = streamByObj[ref];
+        if (st != null) {
+          pageStreams.add(st);
+          usedStreamObjs.add(ref);
+        }
+      }
+      if (pageStreams.isNotEmpty) {
+        pagesStreams.add(pageStreams);
+      }
+    }
+    if (pagesStreams.isEmpty) {
+      for (final key in streamObjOrder) {
+        pagesStreams.add([streamByObj[key]!]);
+      }
+    } else {
+      for (final key in streamObjOrder) {
+        if (!usedStreamObjs.contains(key)) {
+          pagesStreams.add([streamByObj[key]!]);
+        }
       }
     }
 
     final runs = <_PdfTextRun>[];
-    for (var pIdx = 0; pIdx < contentStreams.length; pIdx++) {
-      _parsePdfContentStream(
-        contentStreams[pIdx],
-        pageIndex: pIdx,
-        runs: runs,
-        fontResToObj: fontResToObj,
-        fontObjToCmapObj: fontObjToCmapObj,
-        cmapByObj: cmapByObj,
-        mergedCmap: mergedCmap,
-      );
+    for (var pIdx = 0; pIdx < pagesStreams.length; pIdx++) {
+      for (final stream in pagesStreams[pIdx]) {
+        _parsePdfContentStream(
+          stream,
+          pageIndex: pIdx,
+          runs: runs,
+          fontResToObj: fontResToObj,
+          fontObjToCmapObj: fontObjToCmapObj,
+          cmapByObj: cmapByObj,
+          mergedCmap: mergedCmap,
+        );
+      }
     }
 
-    // Reconstruct horizontal lines per page by clustering runs with matching Y baselines
     final rawLines = <String>[];
-    for (var pIdx = 0; pIdx < contentStreams.length; pIdx++) {
+    for (var pIdx = 0; pIdx < pagesStreams.length; pIdx++) {
       final pageRuns = runs.where((r) => r.pageIndex == pIdx).toList();
       if (pageRuns.isEmpty) continue;
 
       final lineClusters = <List<_PdfTextRun>>[];
       for (final run in pageRuns) {
         List<_PdfTextRun>? matchedCluster;
+        final tol = (run.fontSize * 0.32).clamp(2.5, 5.5);
         for (final cluster in lineClusters) {
-          if ((run.y - cluster.first.y).abs() <= 2.5) {
+          if ((run.y - cluster.first.y).abs() <= tol) {
             matchedCluster = cluster;
             break;
           }
@@ -1075,7 +1228,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         }
       }
 
-      // Sort lines top-to-bottom (higher PDF Y is higher on the page)
+      // Sort lines top-to-bottom in canonical PDF device coordinates (+Y is up)
       lineClusters.sort((a, b) => b.first.y.compareTo(a.first.y));
 
       if (rawLines.isNotEmpty) {
@@ -1086,28 +1239,42 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       for (final cluster in lineClusters) {
         cluster.sort((a, b) => a.x.compareTo(b.x));
         final lineY = cluster.first.y;
-        if (prevLineY != null && (prevLineY - lineY) > 19.0) {
+        final lineFont = cluster.first.fontSize;
+        if (prevLineY != null && (prevLineY - lineY) > lineFont * 1.55) {
           rawLines.add('');
         }
         prevLineY = lineY;
 
         final lineBuf = StringBuffer();
+        double? prevEndX;
         for (final r in cluster) {
-          final part = r.text.trim();
-          if (part.isEmpty) continue;
+          final rawPart = r.text;
+          if (rawPart.trim().isEmpty) continue;
           if (lineBuf.isEmpty) {
-            lineBuf.write(part);
+            lineBuf.write(rawPart.trimLeft());
           } else {
             final cur = lineBuf.toString();
-            final noSpaceBefore = RegExp(r'^[,.;:!?)\]]').hasMatch(part);
-            final noSpaceAfter = cur.endsWith('(') || cur.endsWith('[');
-            if (!noSpaceBefore && !noSpaceAfter) {
+            final trimmedLeft = rawPart.trimLeft();
+            final hadLeadingSpace = rawPart.length != trimmedLeft.length;
+            final gap = prevEndX != null ? (r.x - prevEndX) : 0.0;
+            final needsSpace =
+                hadLeadingSpace ||
+                (!cur.endsWith(' ') &&
+                    gap > r.fontSize * 0.22 &&
+                    !RegExp(r'^[,.;:!?)\]]').hasMatch(trimmedLeft) &&
+                    !cur.endsWith('(') &&
+                    !cur.endsWith('['));
+            if (needsSpace && !cur.endsWith(' ')) {
               lineBuf.write(' ');
             }
-            lineBuf.write(part);
+            lineBuf.write(trimmedLeft);
           }
+          prevEndX = r.endX;
         }
-        final assembled = lineBuf.toString().trim();
+        final assembled = lineBuf
+            .toString()
+            .replaceAll(RegExp(r'\s{2,}'), ' ')
+            .trim();
         if (assembled.isNotEmpty && !RegExp(r'^\d+\.$').hasMatch(assembled)) {
           rawLines.add(assembled);
         }
@@ -1115,17 +1282,25 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     }
 
     final firstSceneIdx = rawLines.indexWhere(
-      (l) => RegExp(r'^(INT\.|EXT\.|INT\./EXT\.|I/E\.)', caseSensitive: false).hasMatch(l),
+      (l) => RegExp(
+        r'^(INT\.|EXT\.|INT\./EXT\.|I/E\.)',
+        caseSensitive: false,
+      ).hasMatch(l),
     );
     if (firstSceneIdx > 0) {
-      final headerLines = rawLines.sublist(0, firstSceneIdx).where((l) => l.isNotEmpty).toList();
+      final headerLines = rawLines
+          .sublist(0, firstSceneIdx)
+          .where((l) => l.isNotEmpty)
+          .toList();
       final bodyLines = rawLines.sublist(firstSceneIdx);
       final fountainHeader = <String>[];
       if (headerLines.isNotEmpty) {
         fountainHeader.add('Title: ${headerLines.first}');
       }
       final writtenByIdx = headerLines.indexWhere(
-        (l) => l.toLowerCase().startsWith('written by') || l.toLowerCase().startsWith('by '),
+        (l) =>
+            l.toLowerCase().startsWith('written by') ||
+            l.toLowerCase().startsWith('by '),
       );
       if (writtenByIdx != -1) {
         fountainHeader.add('Credit: ${headerLines[writtenByIdx]}');
@@ -1939,12 +2114,46 @@ class _PdfTextRun {
   const _PdfTextRun({
     required this.pageIndex,
     required this.x,
+    required this.endX,
     required this.y,
+    required this.fontSize,
     required this.text,
   });
 
   final int pageIndex;
   final double x;
+  final double endX;
   final double y;
+  final double fontSize;
   final String text;
+}
+
+class _PdfMatrix {
+  const _PdfMatrix(this.a, this.b, this.c, this.d, this.e, this.f);
+
+  static const identity = _PdfMatrix(1, 0, 0, 1, 0, 0);
+
+  final double a;
+  final double b;
+  final double c;
+  final double d;
+  final double e;
+  final double f;
+
+  _PdfMatrix multiply(_PdfMatrix m) {
+    return _PdfMatrix(
+      a * m.a + b * m.c,
+      a * m.b + b * m.d,
+      c * m.a + d * m.c,
+      c * m.b + d * m.d,
+      e * m.a + f * m.c + m.e,
+      e * m.b + f * m.d + m.f,
+    );
+  }
+
+  (double, double) transformPoint(double x, double y) {
+    return (x * a + y * c + e, x * b + y * d + f);
+  }
+
+  double get scaleY => d.abs() > 1e-6 ? d.abs() : c.abs();
 }
