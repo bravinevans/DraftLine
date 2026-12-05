@@ -1287,8 +1287,8 @@ class _EditorScreenState extends State<EditorScreen> {
                 final active = _activeBlock;
                 return Container(
                   padding: EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: keyboardOpen ? 4 : 6,
+                    horizontal: 8,
+                    vertical: keyboardOpen ? 5 : 7,
                   ),
                   decoration: BoxDecoration(
                     color: cs.surface,
@@ -1527,34 +1527,34 @@ class _ElementButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final fg = selected ? cs.onPrimary : cs.onSurface;
+    final fg = selected
+        ? cs.onPrimary
+        : cs.onSurface.withValues(alpha: 0.72);
     return Expanded(
       child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
         onTap: onTap,
         child: Container(
           margin: const EdgeInsets.symmetric(horizontal: 2),
-          padding: EdgeInsets.symmetric(vertical: compact ? 5 : 6),
+          padding: EdgeInsets.symmetric(vertical: compact ? 6 : 7),
           decoration: BoxDecoration(
             color: selected ? cs.primary : Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
-            border: Border.all(
-              color: selected ? cs.primary : cs.outline,
-            ),
+            borderRadius: BorderRadius.circular(10),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (!compact) ...[
-                Icon(icon, size: 15, color: fg),
-                const SizedBox(height: 2),
+                Icon(icon, size: 17, color: fg),
+                const SizedBox(height: 3),
               ],
               Text(
                 label,
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   fontSize: 9.5,
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: 0.3,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                  letterSpacing: 0.35,
                   color: fg,
                 ),
               ),

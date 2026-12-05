@@ -1814,9 +1814,9 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                           ),
                         )
                       : ListView.separated(
-                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 148),
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 152),
                           itemCount: visibleScripts.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: 10),
+                          separatorBuilder: (_, __) => const SizedBox(height: 12),
                           itemBuilder: (context, idx) {
                             final script = visibleScripts[idx];
                             final pageLabel =
@@ -1827,165 +1827,166 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
 
                             return InkWell(
                               onTap: () => _openEditor(script),
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(12),
                               child: Container(
+                                padding: const EdgeInsets.fromLTRB(
+                                  14,
+                                  14,
+                                  6,
+                                  14,
+                                ),
                                 decoration: BoxDecoration(
                                   color: cs.surface,
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(12),
                                   border: Border.all(color: cs.outline),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: Colors.black.withValues(alpha: 0.04),
-                                      blurRadius: 6,
+                                      color: Colors.black.withValues(alpha: 0.03),
+                                      blurRadius: 8,
                                       offset: const Offset(0, 2),
                                     ),
                                   ],
                                 ),
-                                child: IntrinsicHeight(
-                                  child: Row(
-                                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                                    children: [
-                                      Container(
-                                        width: 18,
-                                        decoration: BoxDecoration(
-                                          color: cs.onSurface.withValues(alpha: 0.04),
-                                          border: Border(
-                                            right: BorderSide(color: cs.outline),
-                                          ),
-                                          borderRadius: const BorderRadius.only(
-                                            topLeft: Radius.circular(8),
-                                            bottomLeft: Radius.circular(8),
-                                          ),
+                                child: Row(
+                                  crossAxisAlignment: CrossAxisAlignment.center,
+                                  children: [
+                                    Container(
+                                      width: 54,
+                                      height: 68,
+                                      decoration: BoxDecoration(
+                                        color: cs.onSurface.withValues(
+                                          alpha: 0.035,
                                         ),
-                                        child: const Column(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.spaceEvenly,
-                                          children: [
-                                            _BrassBrad(),
-                                            _BrassBrad(),
-                                          ],
-                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: cs.outline),
                                       ),
-                                      Expanded(
-                                        child: Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            14,
-                                            12,
-                                            6,
-                                            12,
+                                      child: Stack(
+                                        children: [
+                                          const Positioned(
+                                            top: 6,
+                                            left: 6,
+                                            child: _BrassBrad(),
                                           ),
-                                          child: Column(
+                                          Center(
+                                            child: Icon(
+                                              Icons.movie_creation_outlined,
+                                              size: 22,
+                                              color: const Color(0xFF9A6B12)
+                                                  .withValues(alpha: 0.9),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
                                             crossAxisAlignment:
-                                                CrossAxisAlignment.start,
+                                                CrossAxisAlignment.center,
                                             children: [
-                                              Row(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Expanded(
-                                                    child: Text(
-                                                      script.title,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontFamily:
-                                                            'CourierPrime',
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        fontSize: 15.5,
-                                                      ),
-                                                    ),
+                                              Expanded(
+                                                child: Text(
+                                                  script.title,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontFamily: 'CourierPrime',
+                                                    fontWeight: FontWeight.w700,
+                                                    fontSize: 15.5,
+                                                    letterSpacing: -0.2,
                                                   ),
-                                                  const SizedBox(width: 8),
-                                                  Container(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                      horizontal: 7,
-                                                      vertical: 2,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      border: Border.all(
-                                                        color: cs.outline,
-                                                      ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                        4,
-                                                      ),
-                                                    ),
-                                                    child: Text(
-                                                      pageLabel.toUpperCase(),
-                                                      style: const TextStyle(
-                                                        fontFamily:
-                                                            'CourierPrime',
-                                                        fontSize: 10.5,
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 4),
-                                              Text(
-                                                _openingSlugline(script),
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontFamily: 'CourierPrime',
-                                                  fontSize: 11.5,
-                                                  color: cs.onSurface
-                                                      .withValues(alpha: 0.7),
                                                 ),
                                               ),
-                                              const SizedBox(height: 6),
-                                              Text(
-                                                '$sceneCount ${sceneCount == 1 ? 'scene' : 'scenes'}  •  $wordCount ${wordCount == 1 ? 'word' : 'words'}${author.isNotEmpty ? '  •  $author' : ''}',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
+                                              const SizedBox(width: 8),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 7,
+                                                  vertical: 2.5,
+                                                ),
+                                                decoration: BoxDecoration(
                                                   color: cs.onSurface
-                                                      .withValues(alpha: 0.58),
+                                                      .withValues(alpha: 0.04),
+                                                  border: Border.all(
+                                                    color: cs.outline,
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(5),
+                                                ),
+                                                child: Text(
+                                                  pageLabel.toUpperCase(),
+                                                  style: const TextStyle(
+                                                    fontFamily: 'CourierPrime',
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
                                                 ),
                                               ),
                                             ],
                                           ),
-                                        ),
-                                      ),
-                                      PopupMenuButton<String>(
-                                        icon: Icon(
-                                          Icons.more_vert,
-                                          size: 19,
-                                          color: cs.onSurface
-                                              .withValues(alpha: 0.6),
-                                        ),
-                                        onSelected: (action) {
-                                          if (action == 'rename') {
-                                            _renameScript(script);
-                                          } else if (action == 'duplicate') {
-                                            _duplicateScript(script);
-                                          } else if (action == 'delete') {
-                                            _confirmDeleteScript(script);
-                                          }
-                                        },
-                                        itemBuilder: (_) => const [
-                                          PopupMenuItem(
-                                            value: 'rename',
-                                            child: Text('Rename'),
+                                          const SizedBox(height: 5),
+                                          Text(
+                                            _openingSlugline(script),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontFamily: 'CourierPrime',
+                                              fontSize: 12,
+                                              color: cs.onSurface
+                                                  .withValues(alpha: 0.72),
+                                            ),
                                           ),
-                                          PopupMenuItem(
-                                            value: 'duplicate',
-                                            child: Text('Duplicate'),
-                                          ),
-                                          PopupMenuItem(
-                                            value: 'delete',
-                                            child: Text('Delete'),
+                                          const SizedBox(height: 6),
+                                          Text(
+                                            '$sceneCount ${sceneCount == 1 ? 'scene' : 'scenes'}  •  $wordCount ${wordCount == 1 ? 'word' : 'words'}${author.isNotEmpty ? '  •  $author' : ''}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              color: cs.onSurface
+                                                  .withValues(alpha: 0.54),
+                                            ),
                                           ),
                                         ],
                                       ),
-                                    ],
-                                  ),
+                                    ),
+                                    PopupMenuButton<String>(
+                                      icon: Icon(
+                                        Icons.more_vert,
+                                        size: 19,
+                                        color: cs.onSurface
+                                            .withValues(alpha: 0.55),
+                                      ),
+                                      onSelected: (action) {
+                                        if (action == 'rename') {
+                                          _renameScript(script);
+                                        } else if (action == 'duplicate') {
+                                          _duplicateScript(script);
+                                        } else if (action == 'delete') {
+                                          _confirmDeleteScript(script);
+                                        }
+                                      },
+                                      itemBuilder: (_) => const [
+                                        PopupMenuItem(
+                                          value: 'rename',
+                                          child: Text('Rename'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'duplicate',
+                                          child: Text('Duplicate'),
+                                        ),
+                                        PopupMenuItem(
+                                          value: 'delete',
+                                          child: Text('Delete'),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
                                 ),
                               ),
                             );
