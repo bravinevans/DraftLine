@@ -726,6 +726,79 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     return out.toString();
   }
 
+  double _estimateTextAdvanceEm(
+    String text, {
+    String? baseFont,
+    Map<int, double>? charWidths,
+  }) {
+    if (text.isEmpty) return 0.0;
+    final fontLower = (baseFont ?? '').toLowerCase();
+    final isMono = fontLower.contains('courier') ||
+        fontLower.contains('mono') ||
+        fontLower.contains('consolas') ||
+        fontLower.contains('typewriter');
+
+    var totalEm = 0.0;
+    for (var i = 0; i < text.length; i++) {
+      final cu = text.codeUnitAt(i);
+      if (charWidths != null && charWidths.containsKey(cu)) {
+        final w = charWidths[cu]!;
+        if (w > 0) {
+          totalEm += w / 1000.0;
+          continue;
+        }
+      }
+      if (isMono) {
+        totalEm += 0.600;
+        continue;
+      }
+      // Calibrated Helvetica/Arial proportional glyph widths (in em)
+      switch (cu) {
+        case 32: // space
+        case 33: // !
+        case 39: // '
+        case 44: // ,
+        case 46: // .
+        case 58: // :
+        case 59: // ;
+        case 73: // I
+        case 96: // `
+        case 105: // i
+        case 106: // j
+        case 108: // l
+        case 124: // |
+          totalEm += 0.278;
+        case 34: // "
+        case 40: // (
+        case 41: // )
+        case 45: // -
+        case 47: // /
+        case 91: // [
+        case 93: // ]
+        case 102: // f
+        case 114: // r
+        case 116: // t
+        case 123: // {
+        case 125: // }
+          totalEm += 0.333;
+        case 119: // w
+          totalEm += 0.722;
+        case 109: // m
+          totalEm += 0.833;
+        case 77: // M
+        case 87: // W
+          totalEm += 0.889;
+        default:
+          if (cu >= 65 && cu <= 90) {
+            totalEm += 0.667;
+          } else {
+            totalEm += 0.556;
+          }
+      }
+    }
+    return totalEm;
+  }
+
   void _parsePdfContentStream(
     String contentStream, {
     required int pageIndex,
@@ -734,6 +807,8 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     required Map<int, int> fontObjToCmapObj,
     required Map<int, Map<int, String>> cmapByObj,
     required Map<int, String> mergedCmap,
+    required Map<int, String> fontObjToBaseFont,
+    required Map<int, Map<int, double>> fontObjToWidths,
   }) {
     final len = contentStream.length;
     var i = 0;
@@ -744,6 +819,9 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     var tlm = _PdfMatrix.identity;
     var fontSize = 12.0;
     var leading = 14.0;
+    var charSpace = 0.0;
+    var wordSpace = 0.0;
+    var horizScale = 1.0;
     String? activeFontRes;
     final operands = <Object>[];
 
@@ -758,6 +836,18 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         }
       }
       return mergedCmap;
+    }
+
+    String? currentBaseFont() {
+      if (activeFontRes == null) return null;
+      final fontObj = fontResToObj[activeFontRes];
+      return fontObj != null ? fontObjToBaseFont[fontObj] : null;
+    }
+
+    Map<int, double>? currentWidths() {
+      if (activeFontRes == null) return null;
+      final fontObj = fontResToObj[activeFontRes];
+      return fontObj != null ? fontObjToWidths[fontObj] : null;
     }
 
     bool isWs(int c) =>
@@ -823,19 +913,32 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       return _decodePdfHexString(hex.toString(), currentCmap());
     }
 
-    void emitText(String text) {
+    void emitText(String text, {double extraEmShift = 0.0}) {
       if (text.isEmpty) return;
       final combined = tm.multiply(ctm);
       final (devX, devY) = combined.transformPoint(0.0, 0.0);
       final effectiveSize =
           (fontSize * combined.scaleY).abs().clamp(4.0, 72.0);
-      final advanceLocal = text.length * fontSize * 0.52;
+      final widthEm = _estimateTextAdvanceEm(
+        text,
+        baseFont: currentBaseFont(),
+        charWidths: currentWidths(),
+      );
+      var spaceCount = 0;
+      for (var k = 0; k < text.length; k++) {
+        if (text.codeUnitAt(k) == 32) spaceCount++;
+      }
+      final advanceLocal =
+          ((widthEm + extraEmShift) * fontSize +
+              text.length * charSpace +
+              spaceCount * wordSpace) *
+          horizScale;
       final (endDevX, _) = combined.transformPoint(advanceLocal, 0.0);
       runs.add(
         _PdfTextRun(
           pageIndex: pageIndex,
           x: devX,
-          endX: endDevX >= devX ? endDevX : devX + advanceLocal,
+          endX: endDevX >= devX ? endDevX : devX + advanceLocal.abs(),
           y: devY,
           fontSize: effectiveSize,
           text: text,
@@ -909,9 +1012,9 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
               final kern = double.tryParse(
                 contentStream.substring(numStart, i),
               );
-              // Negative TJ kerning <= -120 thousandths of an em represents a word space
+              // Negative TJ kerning <= -160 thousandths of an em represents a word space
               if (kern != null &&
-                  kern <= -120.0 &&
+                  kern <= -160.0 &&
                   parts.isNotEmpty &&
                   !parts.toString().endsWith(' ')) {
                 parts.write(' ');
@@ -990,6 +1093,15 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           if (szOp != null && szOp.abs() > 0.1) {
             fontSize = szOp.abs();
           }
+        } else if (tok == 'Tc' && operands.isNotEmpty) {
+          final v = opNum(operands.length - 1);
+          if (v != null) charSpace = v;
+        } else if (tok == 'Tw' && operands.isNotEmpty) {
+          final v = opNum(operands.length - 1);
+          if (v != null) wordSpace = v;
+        } else if (tok == 'Tz' && operands.isNotEmpty) {
+          final v = opNum(operands.length - 1);
+          if (v != null && v > 0) horizScale = v / 100.0;
         } else if (tok == 'TL' && operands.isNotEmpty) {
           final lOp = opNum(operands.length - 1);
           if (lOp != null) leading = lOp;
@@ -999,6 +1111,10 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           moveTextLine(0.0, -leading);
           emitOperandsText();
         } else if (tok == '"' && operands.length >= 3) {
+          final aw = opNum(operands.length - 3);
+          final ac = opNum(operands.length - 2);
+          if (aw != null) wordSpace = aw;
+          if (ac != null) charSpace = ac;
           moveTextLine(0.0, -leading);
           final strOp = operands.last;
           if (strOp is String && !strOp.startsWith('/')) {
@@ -1037,6 +1153,10 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     final rawLatin = latin1.decode(bytes, allowInvalid: true);
     final fontResToObj = <String, int>{};
     final fontObjToCmapObj = <int, int>{};
+    final fontObjToBaseFont = <int, String>{};
+    final fontObjToWidths = <int, Map<int, double>>{};
+    final pendingWidthsRef = <int, (int firstChar, int widthsObj)>{};
+    final arrayObjMap = <int, List<double>>{};
     final cmapByObj = <int, Map<int, String>>{};
     final mergedCmap = <int, String>{};
     final streamByObj = <int, String>{};
@@ -1072,6 +1192,60 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       if (objEnd <= objStart) continue;
 
       final objHeaderAndBody = rawLatin.substring(objStart, objEnd);
+      final trimmedObj = objHeaderAndBody.trim();
+
+      // Standalone numeric array object (e.g. indirect /Widths [ 278 278 ... ])
+      if (objNum != -1 &&
+          trimmedObj.startsWith('[') &&
+          trimmedObj.endsWith(']')) {
+        final nums = <double>[];
+        for (final nm in RegExp(r'-?\d+(?:\.\d+)?').allMatches(trimmedObj)) {
+          final v = double.tryParse(nm.group(0)!);
+          if (v != null) nums.add(v);
+        }
+        if (nums.isNotEmpty) {
+          arrayObjMap[objNum] = nums;
+        }
+      }
+
+      // Font metadata (/BaseFont, /FirstChar, inline or indirect /Widths)
+      if (objNum != -1) {
+        final bfMatch = RegExp(
+          r'/BaseFont\s*/([A-Za-z0-9_+.-]+)',
+        ).firstMatch(objHeaderAndBody);
+        if (bfMatch != null) {
+          fontObjToBaseFont[objNum] = bfMatch.group(1)!;
+        }
+        final fcMatch = RegExp(
+          r'/FirstChar\s+(\d+)',
+        ).firstMatch(objHeaderAndBody);
+        if (fcMatch != null) {
+          final firstChar = int.tryParse(fcMatch.group(1)!) ?? 0;
+          final inlineW = RegExp(
+            r'/Widths\s*\[([\s\S]*?)\]',
+          ).firstMatch(objHeaderAndBody);
+          final refW = RegExp(
+            r'/Widths\s+(\d+)\s+\d+\s+R',
+          ).firstMatch(objHeaderAndBody);
+          if (inlineW != null) {
+            final map = <int, double>{};
+            var code = firstChar;
+            for (final nm in RegExp(
+              r'-?\d+(?:\.\d+)?',
+            ).allMatches(inlineW.group(1)!)) {
+              final v = double.tryParse(nm.group(0)!);
+              if (v != null) map[code] = v;
+              code++;
+            }
+            if (map.isNotEmpty) fontObjToWidths[objNum] = map;
+          } else if (refW != null) {
+            final wObj = int.tryParse(refW.group(1)!);
+            if (wObj != null) {
+              pendingWidthsRef[objNum] = (firstChar, wObj);
+            }
+          }
+        }
+      }
 
       // Capture /Type /Page objects and their /Contents stream object IDs
       if (RegExp(r'/Type\s*/Page\b(?!s)').hasMatch(objHeaderAndBody)) {
@@ -1163,6 +1337,19 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       }
     }
 
+    // Resolve indirect /Widths N 0 R references
+    for (final entry in pendingWidthsRef.entries) {
+      final (firstChar, wObj) = entry.value;
+      final arr = arrayObjMap[wObj];
+      if (arr != null) {
+        final map = <int, double>{};
+        for (var k = 0; k < arr.length; k++) {
+          map[firstChar + k] = arr[k];
+        }
+        fontObjToWidths[entry.key] = map;
+      }
+    }
+
     // Group content streams by PDF Page so pages never interleave or reorder
     final pagesStreams = <List<String>>[];
     final usedStreamObjs = <int>{};
@@ -1202,6 +1389,8 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           fontObjToCmapObj: fontObjToCmapObj,
           cmapByObj: cmapByObj,
           mergedCmap: mergedCmap,
+          fontObjToBaseFont: fontObjToBaseFont,
+          fontObjToWidths: fontObjToWidths,
         );
       }
     }
@@ -1260,7 +1449,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             final needsSpace =
                 hadLeadingSpace ||
                 (!cur.endsWith(' ') &&
-                    gap > r.fontSize * 0.22 &&
+                    gap > r.fontSize * 0.18 &&
                     !RegExp(r'^[,.;:!?)\]]').hasMatch(trimmedLeft) &&
                     !cur.endsWith('(') &&
                     !cur.endsWith('['));
