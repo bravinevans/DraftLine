@@ -207,9 +207,9 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                         vertical: 4,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFF18181B),
+                        color: const Color(0xFF09090B),
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: const Color(0xFFD4A843)),
+                        border: Border.all(color: const Color(0xFFDC2626)),
                       ),
                       child: const Row(
                         mainAxisSize: MainAxisSize.min,
@@ -217,7 +217,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                           Icon(
                             Icons.workspace_premium,
                             size: 14,
-                            color: Color(0xFFE7CE8A),
+                            color: Color(0xFFFAFAFA),
                           ),
                           SizedBox(width: 5),
                           Text(
@@ -226,7 +226,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                               fontSize: 10.5,
                               fontWeight: FontWeight.w800,
                               letterSpacing: 0.8,
-                              color: Color(0xFFE7CE8A),
+                              color: Color(0xFFFAFAFA),
                             ),
                           ),
                         ],
@@ -239,7 +239,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                         style: const TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w700,
-                          color: Color(0xFFB47B18),
+                          color: Color(0xFFDC2626),
                         ),
                       ),
                   ],
@@ -301,8 +301,8 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                         await widget.monetization.purchaseLifetimePro();
                       },
                       style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF18181B),
-                        foregroundColor: const Color(0xFFE7CE8A),
+                        backgroundColor: const Color(0xFF09090B),
+                        foregroundColor: const Color(0xFFFAFAFA),
                         padding: const EdgeInsets.symmetric(vertical: 14),
                       ),
                       icon: const Icon(Icons.workspace_premium, size: 19),
@@ -1990,14 +1990,14 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                 decoration: BoxDecoration(
                   gradient: LinearGradient(
                     colors: isPro
-                        ? const [Color(0xFF18181B), Color(0xFF27272A)]
-                        : const [Color(0xFFE7C675), Color(0xFFC6922C)],
+                        ? const [Color(0xFF09090B), Color(0xFF18181B)]
+                        : const [Color(0xFF09090B), Color(0xFF18181B)],
                   ),
                   borderRadius: BorderRadius.circular(20),
                   border: Border.all(
                     color: isPro
-                        ? const Color(0xFFD4A843)
-                        : const Color(0xFF9A6B12),
+                        ? const Color(0xFFDC2626)
+                        : const Color(0xFF09090B),
                     width: 1.1,
                   ),
                 ),
@@ -2008,8 +2008,8 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                       Icons.workspace_premium,
                       size: 14,
                       color: isPro
-                          ? const Color(0xFFE7CE8A)
-                          : const Color(0xFF18181B),
+                          ? const Color(0xFFFAFAFA)
+                          : const Color(0xFF09090B),
                     ),
                     const SizedBox(width: 4),
                     Text(
@@ -2019,8 +2019,8 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.5,
                         color: isPro
-                            ? const Color(0xFFE7CE8A)
-                            : const Color(0xFF18181B),
+                            ? const Color(0xFFFAFAFA)
+                            : const Color(0xFF09090B),
                       ),
                     ),
                   ],
@@ -2062,7 +2062,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                           fontWeight: FontWeight.w700,
                           letterSpacing: 0.8,
                           color: isPro
-                              ? const Color(0xFF9A6B12)
+                              ? const Color(0xFF09090B)
                               : cs.onSurface.withValues(alpha: 0.65),
                         ),
                       ),
@@ -2186,7 +2186,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                                             child: Icon(
                                               Icons.movie_creation_outlined,
                                               size: 22,
-                                              color: const Color(0xFF9A6B12)
+                                              color: const Color(0xFF09090B)
                                                   .withValues(alpha: 0.9),
                                             ),
                                           ),
@@ -2370,10 +2370,10 @@ class _ProBenefitRow extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(7),
             decoration: BoxDecoration(
-              color: const Color(0xFFD4A843).withValues(alpha: 0.16),
+              color: const Color(0xFF09090B).withValues(alpha: 0.06),
               borderRadius: BorderRadius.circular(7),
             ),
-            child: Icon(icon, size: 17, color: const Color(0xFF9A6B12)),
+            child: Icon(icon, size: 17, color: const Color(0xFF09090B)),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -2418,9 +2418,9 @@ class _BrassBrad extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFFE7CE8A), Color(0xFFA88332)],
+          colors: [Color(0xFFFAFAFA), Color(0xFFDC2626)],
         ),
-        border: Border.all(color: const Color(0xFF7C5E1E), width: 0.6),
+        border: Border.all(color: const Color(0xFF991B1B), width: 0.6),
       ),
     );
   }

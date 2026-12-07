@@ -112,7 +112,7 @@ class _StudioIntroScreenState extends State<StudioIntroScreen> {
                         width: active ? 22 : 7,
                         decoration: BoxDecoration(
                           color: active
-                              ? const Color(0xFFC6922C)
+                              ? const Color(0xFF09090B)
                               : cs.onSurface.withValues(alpha: 0.22),
                           borderRadius: BorderRadius.circular(4),
                         ),
@@ -180,9 +180,9 @@ class _IntroSlide extends StatelessWidget {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFD4A843).withValues(alpha: 0.16),
+                    color: const Color(0xFF09090B).withValues(alpha: 0.06),
                     borderRadius: BorderRadius.circular(5),
-                    border: Border.all(color: const Color(0xFFC6922C)),
+                    border: Border.all(color: const Color(0xFF09090B)),
                   ),
                   child: Text(
                     tag,
@@ -190,7 +190,7 @@ class _IntroSlide extends StatelessWidget {
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                       letterSpacing: 0.8,
-                      color: Color(0xFF9A6B12),
+                      color: Color(0xFF09090B),
                     ),
                   ),
                 ),
