@@ -11,6 +11,14 @@ class MonetizationService extends ChangeNotifier {
   // Google official Android Rewarded Ad test unit ID
   static const String _testRewardedAdUnitId =
       'ca-app-pub-3940256099942544/5224354917';
+  static const String _configuredRewardedAdUnitId = String.fromEnvironment(
+    'ADMOB_REWARDED_UNIT_ID',
+    defaultValue: _testRewardedAdUnitId,
+  );
+  static String get _effectiveRewardedAdUnitId =>
+      _configuredRewardedAdUnitId.trim().isNotEmpty
+          ? _configuredRewardedAdUnitId.trim()
+          : _testRewardedAdUnitId;
 
   bool _isLifetimePro = false;
   bool _hasUsedPreview = false;
@@ -162,6 +170,17 @@ class MonetizationService extends ChangeNotifier {
     }
   }
 
+  Future<bool> restorePurchases() async {
+    try {
+      final available = await InAppPurchase.instance.isAvailable();
+      if (!available) return false;
+      await InAppPurchase.instance.restorePurchases();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   void _onPurchaseUpdated(List<PurchaseDetails> purchases) {
     for (final purchase in purchases) {
       if (purchase.productID == proProductId &&
@@ -183,7 +202,7 @@ class MonetizationService extends ChangeNotifier {
 
     final completer = Completer<bool>();
     RewardedAd.load(
-      adUnitId: _testRewardedAdUnitId,
+      adUnitId: _effectiveRewardedAdUnitId,
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {

@@ -388,6 +388,31 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                       child: const Text('Back to Studio'),
                     ),
                   ),
+                const SizedBox(height: 8),
+                Center(
+                  child: TextButton.icon(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      final ok = await widget.monetization.restorePurchases();
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              ok
+                                  ? 'Checking Google Play for previous Pro Studio purchases...'
+                                  : 'Google Play Billing unavailable offline. Connect and retry.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.restore, size: 17),
+                    label: const Text(
+                      'Restore Previous Purchase',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

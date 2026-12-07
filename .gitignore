@@ -6,3 +6,8 @@ build/
 **/.dart_tool/
 *.iml
 .idea/
+
+# Android release signing
+*.jks
+*.keystore
+key.properties

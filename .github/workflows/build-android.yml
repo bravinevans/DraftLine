@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android Release AAB & APK
 
 on:
   push:
@@ -33,25 +33,48 @@ jobs:
           channel: 'stable'
           cache: true
 
+      - name: Decode Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          echo "$KEYSTORE_BASE64" | base64 --decode > app/android/app/upload-keystore.jks
+          printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n" "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > app/android/key.properties
+
       - name: Test screenplay_core
         working-directory: screenplay_core
         run: |
           dart pub get
           dart test
 
-      - name: Analyze Flutter App
+      - name: Analyze & Test Flutter App
         working-directory: app
         run: |
           flutter pub get
           flutter analyze
+          flutter test
 
-      - name: Build Debug APK
+      - name: Build Signed Release AAB & APK
         working-directory: app
-        run: flutter build apk --debug
+        env:
+          ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}
+        run: |
+          flutter build appbundle --release --dart-define=ADMOB_REWARDED_UNIT_ID=${{ secrets.ADMOB_REWARDED_UNIT_ID }}
+          flutter build apk --release --dart-define=ADMOB_REWARDED_UNIT_ID=${{ secrets.ADMOB_REWARDED_UNIT_ID }}
 
-      - name: Upload Debug APK Artifact
+      - name: Upload Play Store Release AAB
         uses: actions/upload-artifact@v4
         with:
-          name: draftline-debug-apk
-          path: app/build/app/outputs/flutter-apk/app-debug.apk
+          name: draftline-release-aab
+          path: app/build/app/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+
+      - name: Upload Signed Release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: draftline-release-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
