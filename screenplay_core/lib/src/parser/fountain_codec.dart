@@ -247,7 +247,12 @@ class FountainCodec {
       // Character cue (all caps followed by non-empty line, or forced @CHARACTER)
       final nextNonEmpty = (i + 1 < lines.length) ? lines[i + 1].trim().isNotEmpty : false;
       final isForcedChar = trimmed.startsWith('@');
+      final isShotHeading = RegExp(
+        r'^(?:NEW ANGLE|ANGLE ON|CLOSE ON|CLOSE UP|WIDE SHOT|POV|INSERT|BACK TO)\b',
+      ).hasMatch(trimmed);
       final isAllCapsChar = !trimmed.startsWith('!') &&
+          !isShotHeading &&
+          trimmed.length <= 42 &&
           trimmed == trimmed.toUpperCase() &&
           RegExp(r'[A-Z]').hasMatch(trimmed) &&
           nextNonEmpty;

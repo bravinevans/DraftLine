@@ -143,6 +143,20 @@ class _ExportScreenState extends State<ExportScreen> {
     }
   }
 
+  Future<bool> _authorizeWithFeedback() async {
+    if (!widget.monetization.isPro && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            duration: Duration(seconds: 4),
+            content: Text('Loading reward ad before export...'),
+          ),
+        );
+    }
+    return widget.monetization.authorizePdfExport();
+  }
+
   Future<void> _exportPdf({
     String? overrideTitle,
     List<ScriptBlock>? overrideBlocks,
@@ -151,7 +165,7 @@ class _ExportScreenState extends State<ExportScreen> {
     setState(() => _exporting = true);
     try {
       final permitted =
-          isSidesExport ? true : await widget.monetization.authorizePdfExport();
+          isSidesExport ? true : await _authorizeWithFeedback();
       if (!permitted) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -212,7 +226,7 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<void> _exportFountain() async {
     setState(() => _exporting = true);
     try {
-      final allowed = await widget.monetization.authorizePdfExport();
+      final allowed = await _authorizeWithFeedback();
       if (!allowed || !mounted) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(

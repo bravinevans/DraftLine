@@ -1489,11 +1489,20 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             .toString()
             .replaceAll(RegExp(r'\s{2,}'), ' ')
             .trim();
-        if (assembled.isNotEmpty && !RegExp(r'^\d+\.$').hasMatch(assembled)) {
+        final isRunningStamp = RegExp(
+          r'^(?:\d+\.?|script\s+pro|page\s+\d+(?:\s+of\s+\d+)?)$',
+          caseSensitive: false,
+        ).hasMatch(assembled);
+        if (assembled.isNotEmpty && !isRunningStamp) {
           rawLines.add(assembled);
         }
       }
     }
+
+    final cleanedPdfLines = _reflowExtractedPdfLines(rawLines);
+    rawLines
+      ..clear()
+      ..addAll(cleanedPdfLines);
 
     final firstSceneIdx = rawLines.indexWhere(
       (l) => RegExp(
@@ -1526,6 +1535,114 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     }
 
     return rawLines.join('\n');
+  }
+
+  List<String> _reflowExtractedPdfLines(List<String> lines) {
+    final sceneStart = RegExp(
+      r'^(INT\.?/EXT\.?|INT\.?|EXT\.?|I/E\.?)(?:\s+|\s*[-–—]\s*)',
+      caseSensitive: false,
+    );
+    final transEnd = RegExp(
+      r'(?:TO:|FADE IN:|FADE OUT\.|CUT TO BLACK\.)$',
+    );
+    final shotPrefix = RegExp(
+      r'^(?:NEW ANGLE|ANGLE ON|CLOSE ON|CLOSE UP|WIDE SHOT|POV|INSERT|BACK TO)\b',
+    );
+
+    bool isScene(String s) => sceneStart.hasMatch(s);
+    bool isTrans(String s) =>
+        (s.startsWith('>') && !s.endsWith('<')) ||
+        (transEnd.hasMatch(s) && s == s.toUpperCase());
+    bool isCharCue(String s) =>
+        s.length <= 42 &&
+        !isScene(s) &&
+        !isTrans(s) &&
+        !shotPrefix.hasMatch(s) &&
+        !s.startsWith('(') &&
+        RegExp(r'[A-Z]').hasMatch(s) &&
+        s == s.toUpperCase();
+
+    // 1. Normalize INT - / EXT - sluglines and collapse blank lines right after character cues
+    final normalized = <String>[];
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
+      if (line.isEmpty) {
+        final prevNonEmpty =
+            normalized.isNotEmpty ? normalized.last : '';
+        var nextNonEmpty = '';
+        for (var j = i + 1; j < lines.length; j++) {
+          if (lines[j].trim().isNotEmpty) {
+            nextNonEmpty = lines[j].trim();
+            break;
+          }
+        }
+        if (prevNonEmpty.isNotEmpty &&
+            isCharCue(prevNonEmpty) &&
+            nextNonEmpty.isNotEmpty &&
+            !isScene(nextNonEmpty) &&
+            !isTrans(nextNonEmpty) &&
+            !isCharCue(nextNonEmpty)) {
+          continue;
+        }
+        if (normalized.isNotEmpty && normalized.last.isNotEmpty) {
+          normalized.add('');
+        }
+        continue;
+      }
+
+      line = line.replaceFirstMapped(sceneStart, (m) {
+        final p = m.group(1)!.toUpperCase();
+        if (p.startsWith('INT') && p.contains('EXT')) return 'INT./EXT. ';
+        if (p.startsWith('I/E')) return 'I/E. ';
+        if (p.startsWith('INT')) return 'INT. ';
+        return 'EXT. ';
+      });
+      normalized.add(line);
+    }
+
+    // 2. Unwrap hard-wrapped lines within action and dialogue paragraphs
+    final out = <String>[];
+    var inDialogue = false;
+    for (final line in normalized) {
+      if (line.isEmpty) {
+        inDialogue = false;
+        if (out.isNotEmpty && out.last.isNotEmpty) out.add('');
+        continue;
+      }
+      if (isScene(line) || isTrans(line)) {
+        inDialogue = false;
+        out.add(line);
+        continue;
+      }
+      if (isCharCue(line)) {
+        inDialogue = true;
+        out.add(line);
+        continue;
+      }
+      if (inDialogue) {
+        if (line.startsWith('(') && line.endsWith(')')) {
+          out.add(line);
+        } else if (out.isNotEmpty &&
+            out.last.isNotEmpty &&
+            !isCharCue(out.last) &&
+            !(out.last.startsWith('(') && out.last.endsWith(')'))) {
+          out[out.length - 1] = '${out.last} $line';
+        } else {
+          out.add(line);
+        }
+        continue;
+      }
+      if (out.isNotEmpty &&
+          out.last.isNotEmpty &&
+          !isScene(out.last) &&
+          !isTrans(out.last) &&
+          !shotPrefix.hasMatch(out.last)) {
+        out[out.length - 1] = '${out.last} $line';
+      } else {
+        out.add(line);
+      }
+    }
+    return out;
   }
 
   String _smartAutoFormatScreenplayText(String raw) {
@@ -2007,20 +2124,16 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                     Icon(
                       Icons.workspace_premium,
                       size: 14,
-                      color: isPro
-                          ? const Color(0xFFFAFAFA)
-                          : const Color(0xFF09090B),
+                      color: const Color(0xFFFAFAFA),
                     ),
                     const SizedBox(width: 4),
                     Text(
                       badgeText,
-                      style: TextStyle(
+                      style: const TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w800,
                         letterSpacing: 0.5,
-                        color: isPro
-                            ? const Color(0xFFFAFAFA)
-                            : const Color(0xFF09090B),
+                        color: Color(0xFFFAFAFA),
                       ),
                     ),
                   ],
