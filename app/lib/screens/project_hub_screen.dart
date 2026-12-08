@@ -1039,7 +1039,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
               );
               // Negative TJ kerning <= -160 thousandths of an em represents a word space
               if (kern != null &&
-                  kern <= -160.0 &&
+                  kern <= -95.0 &&
                   parts.isNotEmpty &&
                   !parts.toString().endsWith(' ')) {
                 parts.write(' ');
@@ -1471,10 +1471,14 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             final trimmedLeft = rawPart.trimLeft();
             final hadLeadingSpace = rawPart.length != trimmedLeft.length;
             final gap = prevEndX != null ? (r.x - prevEndX) : 0.0;
+            final punctBoundary =
+                RegExp(r'[:;,.!?)\]]$').hasMatch(cur) &&
+                RegExp(r'^[A-Za-z0-9(\["']').hasMatch(trimmedLeft);
             final needsSpace =
                 hadLeadingSpace ||
                 (!cur.endsWith(' ') &&
-                    gap > r.fontSize * 0.18 &&
+                    (gap > r.fontSize * 0.05 ||
+                        (punctBoundary && gap >= -r.fontSize * 0.05)) &&
                     !RegExp(r'^[,.;:!?)\]]').hasMatch(trimmedLeft) &&
                     !cur.endsWith('(') &&
                     !cur.endsWith('['));
@@ -1549,7 +1553,12 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       r'^(?:NEW ANGLE|ANGLE ON|CLOSE ON|CLOSE UP|WIDE SHOT|POV|INSERT|BACK TO)\b',
     );
 
+    final inlineDialStart = RegExp(
+      r"^[A-Za-z][A-Za-z0-9 .'\-()]{1,28}:\s*\S",
+    );
     bool isScene(String s) => sceneStart.hasMatch(s);
+    bool isInlineDial(String s) =>
+        inlineDialStart.hasMatch(s) && !s.toLowerCase().startsWith('http');
     bool isTrans(String s) =>
         (s.startsWith('>') && !s.endsWith('<')) ||
         (transEnd.hasMatch(s) && s == s.toUpperCase());
@@ -1632,10 +1641,16 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         }
         continue;
       }
+      if (isInlineDial(line)) {
+        inDialogue = false;
+        out.add(line);
+        continue;
+      }
       if (out.isNotEmpty &&
           out.last.isNotEmpty &&
           !isScene(out.last) &&
           !isTrans(out.last) &&
+          !isInlineDial(out.last) &&
           !shotPrefix.hasMatch(out.last)) {
         out[out.length - 1] = '${out.last} $line';
       } else {
@@ -1662,7 +1677,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       caseSensitive: false,
     );
     final inlineDialoguePat =
-        RegExp(r"^([A-Za-z][A-Za-z0-9 .'\-()]{1,28}):\s+(.+)$");
+        RegExp(r"^([A-Za-z][A-Za-z0-9 .'\-()]{1,28}):\s*(.+)$");
     final standaloneCharPat = RegExp(r"^([A-Za-z][A-Za-z0-9 .'\-()]{1,28})$");
     final transPat = RegExp(
       r'^(cut to|cut to black|smash cut to|match cut to|jump cut to|dissolve to|wipe to|fade in|fade out|fade to|fade to black|iris in|iris out):?\.?$',

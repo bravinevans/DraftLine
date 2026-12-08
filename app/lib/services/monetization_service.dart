@@ -201,11 +201,24 @@ class MonetizationService extends ChangeNotifier {
     if (!_adsInitialized) return true;
 
     final completer = Completer<bool>();
+    var adLoaded = false;
+    final loadTimeout = Timer(const Duration(seconds: 10), () {
+      if (!adLoaded && !completer.isCompleted) {
+        completer.complete(true);
+      }
+    });
+
     RewardedAd.load(
       adUnitId: _effectiveRewardedAdUnitId,
       request: const AdRequest(),
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
+          adLoaded = true;
+          loadTimeout.cancel();
+          if (completer.isCompleted) {
+            ad.dispose();
+            return;
+          }
           var earned = false;
           ad.fullScreenContentCallback = FullScreenContentCallback(
             onAdDismissedFullScreenContent: (ad) {
@@ -228,6 +241,7 @@ class MonetizationService extends ChangeNotifier {
           );
         },
         onAdFailedToLoad: (_) {
+          loadTimeout.cancel();
           if (!completer.isCompleted) {
             completer.complete(true);
           }
@@ -235,10 +249,7 @@ class MonetizationService extends ChangeNotifier {
       ),
     );
 
-    return completer.future.timeout(
-      const Duration(seconds: 12),
-      onTimeout: () => true,
-    );
+    return completer.future;
   }
 
   @override

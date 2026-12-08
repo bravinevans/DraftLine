@@ -143,6 +143,61 @@ class _ExportScreenState extends State<ExportScreen> {
     }
   }
 
+  static const MethodChannel _downloadsChannel =
+      MethodChannel('com.primordia.draftline/downloads');
+
+  Future<void> _saveToDownloadsAndNotify({
+    required String fileName,
+    required String mimeType,
+    required Uint8List bytes,
+    required String shareSubject,
+  }) async {
+    final tmp = await getTemporaryDirectory();
+    final tempFile = File('${tmp.path}/$fileName');
+    await tempFile.writeAsBytes(bytes);
+
+    String savedPath = 'Downloads/$fileName';
+    try {
+      final res = await _downloadsChannel.invokeMethod<String>('saveToDownloads', {
+        'fileName': fileName,
+        'mimeType': mimeType,
+        'bytes': bytes,
+      });
+      if (res != null && res.isNotEmpty) {
+        savedPath = res;
+      }
+    } catch (_) {
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(tempFile.path, mimeType: mimeType)],
+          subject: shareSubject,
+        ),
+      );
+      return;
+    }
+
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 6),
+          content: Text('Saved to $savedPath'),
+          action: SnackBarAction(
+            label: 'Share',
+            onPressed: () {
+              SharePlus.instance.share(
+                ShareParams(
+                  files: [XFile(tempFile.path, mimeType: mimeType)],
+                  subject: shareSubject,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+  }
+
   Future<bool> _authorizeWithFeedback() async {
     if (!widget.monetization.isPro && mounted) {
       ScaffoldMessenger.of(context)
@@ -208,15 +263,11 @@ class _ExportScreenState extends State<ExportScreen> {
         boldItalicFontData: boldItalicFont,
       );
 
-      final tmp = await getTemporaryDirectory();
-      final file = File('${tmp.path}/${_slugify(current.title)}.pdf');
-      await file.writeAsBytes(bytes);
-
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path, mimeType: 'application/pdf')],
-          subject: '${current.title} (Hollywood PDF)',
-        ),
+      await _saveToDownloadsAndNotify(
+        fileName: '${_slugify(current.title)}.pdf',
+        mimeType: 'application/pdf',
+        bytes: Uint8List.fromList(bytes),
+        shareSubject: '${current.title} (Hollywood PDF)',
       );
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -239,15 +290,11 @@ class _ExportScreenState extends State<ExportScreen> {
       }
       final current = _buildUpdatedScript();
       final content = FountainCodec.encode(current);
-      final tmp = await getTemporaryDirectory();
-      final file = File('${tmp.path}/${_slugify(current.title)}.fountain');
-      await file.writeAsString(content);
-
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path, mimeType: 'text/plain')],
-          subject: '${current.title} (.fountain)',
-        ),
+      await _saveToDownloadsAndNotify(
+        fileName: '${_slugify(current.title)}.fountain',
+        mimeType: 'text/plain',
+        bytes: Uint8List.fromList(content.codeUnits),
+        shareSubject: '${current.title} (.fountain)',
       );
     } finally {
       if (mounted) setState(() => _exporting = false);
@@ -270,15 +317,11 @@ class _ExportScreenState extends State<ExportScreen> {
     try {
       final current = _buildUpdatedScript();
       final xml = FdxExporter.export(current);
-      final tmp = await getTemporaryDirectory();
-      final file = File('${tmp.path}/${_slugify(current.title)}.fdx');
-      await file.writeAsString(xml);
-
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path, mimeType: 'application/xml')],
-          subject: '${current.title} (Final Draft .fdx)',
-        ),
+      await _saveToDownloadsAndNotify(
+        fileName: '${_slugify(current.title)}.fdx',
+        mimeType: 'application/xml',
+        bytes: Uint8List.fromList(xml.codeUnits),
+        shareSubject: '${current.title} (Final Draft .fdx)',
       );
     } finally {
       if (mounted) setState(() => _exporting = false);
