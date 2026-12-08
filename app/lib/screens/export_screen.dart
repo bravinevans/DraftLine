@@ -210,10 +210,19 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   Future<void> _exportFountain() async {
-    final allowed = await widget.monetization.authorizePdfExport();
-    if (!allowed || !mounted) return;
     setState(() => _exporting = true);
     try {
+      final allowed = await widget.monetization.authorizePdfExport();
+      if (!allowed || !mounted) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Watch the short reward clip to unlock free Fountain export.'),
+            ),
+          );
+        }
+        return;
+      }
       final current = _buildUpdatedScript();
       final content = FountainCodec.encode(current);
       final tmp = await getTemporaryDirectory();
