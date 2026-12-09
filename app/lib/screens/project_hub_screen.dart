@@ -1473,7 +1473,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             final gap = prevEndX != null ? (r.x - prevEndX) : 0.0;
             final punctBoundary =
                 RegExp(r'[:;,.!?)\]]$').hasMatch(cur) &&
-                RegExp(r'^[A-Za-z0-9(\["']').hasMatch(trimmedLeft);
+                RegExp(r'''^[A-Za-z0-9(\["']''').hasMatch(trimmedLeft);
             final needsSpace =
                 hadLeadingSpace ||
                 (!cur.endsWith(' ') &&
