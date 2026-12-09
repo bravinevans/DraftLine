@@ -1,4 +1,4 @@
-package com.primordia.draftline
+package io.github.bravinevans.draftline
 
 import android.content.ContentValues
 import android.os.Build
@@ -10,7 +10,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
-    private val channelName = "com.primordia.draftline/downloads"
+    private val channelName = "io.github.bravinevans.draftline/downloads"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)

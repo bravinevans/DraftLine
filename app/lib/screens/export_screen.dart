@@ -144,7 +144,7 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   static const MethodChannel _downloadsChannel =
-      MethodChannel('com.primordia.draftline/downloads');
+      MethodChannel('io.github.bravinevans.draftline/downloads');
 
   Future<void> _saveToDownloadsAndNotify({
     required String fileName,
