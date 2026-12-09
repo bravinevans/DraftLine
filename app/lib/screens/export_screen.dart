@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -177,11 +178,14 @@ class _ExportScreenState extends State<ExportScreen> {
     }
 
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
         SnackBar(
-          duration: const Duration(seconds: 6),
+          behavior: SnackBarBehavior.floating,
+          dismissDirection: DismissDirection.horizontal,
+          duration: const Duration(seconds: 4),
           content: Text('Saved to $savedPath'),
           action: SnackBarAction(
             label: 'Share',
@@ -196,6 +200,9 @@ class _ExportScreenState extends State<ExportScreen> {
           ),
         ),
       );
+    Timer(const Duration(seconds: 4), () {
+      messenger.hideCurrentSnackBar();
+    });
   }
 
   Future<bool> _authorizeWithFeedback() async {

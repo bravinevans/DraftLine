@@ -800,19 +800,30 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         case 47: // /
         case 91: // [
         case 93: // ]
-        case 102: // f
-        case 114: // r
-        case 116: // t
         case 123: // {
         case 125: // }
           totalEm += 0.333;
+        case 102: // f
+        case 116: // t
+          totalEm += 0.340;
+        case 114: // r
+          totalEm += 0.389;
+        case 68: // D
+        case 71: // G
+        case 72: // H
+        case 78: // N
+        case 79: // O
+        case 81: // Q
+        case 82: // R
+        case 85: // U
         case 119: // w
           totalEm += 0.722;
         case 109: // m
           totalEm += 0.833;
         case 77: // M
-        case 87: // W
           totalEm += 0.889;
+        case 87: // W
+          totalEm += 0.944;
         default:
           if (cu >= 65 && cu <= 90) {
             totalEm += 0.667;
@@ -1039,7 +1050,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
               );
               // Negative TJ kerning <= -160 thousandths of an em represents a word space
               if (kern != null &&
-                  kern <= -95.0 &&
+                  kern <= -145.0 &&
                   parts.isNotEmpty &&
                   !parts.toString().endsWith(' ')) {
                 parts.write(' ');
@@ -1477,7 +1488,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             final needsSpace =
                 hadLeadingSpace ||
                 (!cur.endsWith(' ') &&
-                    (gap > r.fontSize * 0.05 ||
+                    (gap > r.fontSize * 0.135 ||
                         (punctBoundary && gap >= -r.fontSize * 0.05)) &&
                     !RegExp(r'^[,.;:!?)\]]').hasMatch(trimmedLeft) &&
                     !cur.endsWith('(') &&
@@ -1663,7 +1674,18 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
   String _smartAutoFormatScreenplayText(String raw) {
     final cleanedLines = raw
         .split(RegExp(r'\r?\n'))
-        .map((l) => l.trim())
+        .map(
+          (l) => l
+              .trim()
+              .replaceFirst(
+                RegExp(
+                  r'\s+page\s+\d+(?:\s+of\s+\d+)?$',
+                  caseSensitive: false,
+                ),
+                '',
+              )
+              .trim(),
+        )
         .where(
           (l) => !RegExp(
             r'^page\s+\d+(?:\s+of\s+\d+)?$',
