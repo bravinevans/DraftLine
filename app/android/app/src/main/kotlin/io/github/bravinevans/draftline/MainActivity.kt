@@ -41,7 +41,7 @@ class MainActivity : FlutterActivity() {
             val resolver = applicationContext.contentResolver
             val values = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.MIME_TYPE, if ((fileName).endsWith(".fountain", true) || (fileName).endsWith(".fdx", true)) "application/octet-stream" else mimeType)
                 put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
             }

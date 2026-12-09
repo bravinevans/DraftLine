@@ -1050,7 +1050,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
               );
               // Negative TJ kerning <= -160 thousandths of an em represents a word space
               if (kern != null &&
-                  kern <= -145.0 &&
+                  kern <= -120.0 &&
                   parts.isNotEmpty &&
                   !parts.toString().endsWith(' ')) {
                 parts.write(' ');
@@ -1488,7 +1488,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             final needsSpace =
                 hadLeadingSpace ||
                 (!cur.endsWith(' ') &&
-                    (gap > r.fontSize * 0.135 ||
+                    (gap > r.fontSize * 0.085 ||
                         (punctBoundary && gap >= -r.fontSize * 0.05)) &&
                     !RegExp(r'^[,.;:!?)\]]').hasMatch(trimmedLeft) &&
                     !cur.endsWith('(') &&
