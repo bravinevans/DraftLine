@@ -1,5 +1,5 @@
-import 'dart:convert';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
@@ -8,6 +8,9 @@ import 'package:path_provider/path_provider.dart';
 
 class MonetizationService extends ChangeNotifier {
   static const String proProductId = 'draftline_pro_lifetime';
+  static const int maxRewardedAdsPerHour = 6;
+  static const Duration _adCapWindow = Duration(hours: 1);
+
   // Google official Android Rewarded Ad test unit ID
   static const String _testRewardedAdUnitId =
       'ca-app-pub-3940256099942544/5224354917';
@@ -23,6 +26,7 @@ class MonetizationService extends ChangeNotifier {
   bool _isLifetimePro = false;
   bool _hasUsedPreview = false;
   DateTime? _previewUntil;
+  final List<DateTime> _adImpressionTimes = [];
 
   bool get isLifetimePro => _isLifetimePro;
   bool get hasUsedPreview => _hasUsedPreview;
@@ -44,6 +48,19 @@ class MonetizationService extends ChangeNotifier {
     return '$mins min left';
   }
 
+  void _pruneOldImpressions() {
+    final cutoff = DateTime.now().subtract(_adCapWindow);
+    _adImpressionTimes.removeWhere((t) => t.isBefore(cutoff));
+  }
+
+  int get recentAdImpressionsCount {
+    _pruneOldImpressions();
+    return _adImpressionTimes.length;
+  }
+
+  bool get isHourlyAdCapReached =>
+      recentAdImpressionsCount >= maxRewardedAdsPerHour;
+
   Future<File?> _proStateFile() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
@@ -57,10 +74,13 @@ class MonetizationService extends ChangeNotifier {
     final file = await _proStateFile();
     if (file == null) return;
     try {
+      _pruneOldImpressions();
       await file.writeAsString(jsonEncode({
         'isLifetimePro': _isLifetimePro,
         'hasUsedPreview': _hasUsedPreview,
         'previewUntilMs': _previewUntil?.millisecondsSinceEpoch,
+        'adImpressionTimesMs':
+            _adImpressionTimes.map((t) => t.millisecondsSinceEpoch).toList(),
       }));
     } catch (_) {}
   }
@@ -80,6 +100,17 @@ class MonetizationService extends ChangeNotifier {
             _previewUntil = dt;
           }
         }
+        final rawTimes = map['adImpressionTimesMs'];
+        if (rawTimes is List) {
+          _adImpressionTimes
+            ..clear()
+            ..addAll(
+              rawTimes
+                  .whereType<int>()
+                  .map((ms) => DateTime.fromMillisecondsSinceEpoch(ms)),
+            );
+          _pruneOldImpressions();
+        }
       }
     } catch (_) {}
   }
@@ -97,10 +128,49 @@ class MonetizationService extends ChangeNotifier {
     await _saveProState();
     notifyListeners();
   }
+
   bool get isPro => _isPro;
 
   bool _adsInitialized = false;
+  RewardedAd? _preloadedAd;
+  Completer<RewardedAd?>? _preloadCompleter;
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
+
+  Future<RewardedAd?> _preloadRewardedAd() {
+    if (_isPro || !_adsInitialized || isHourlyAdCapReached) {
+      return Future.value(null);
+    }
+    if (_preloadedAd != null) return Future.value(_preloadedAd);
+    if (_preloadCompleter != null) return _preloadCompleter!.future;
+
+    final completer = Completer<RewardedAd?>();
+    _preloadCompleter = completer;
+
+    RewardedAd.load(
+      adUnitId: _effectiveRewardedAdUnitId,
+      request: const AdRequest(),
+      rewardedAdLoadCallback: RewardedAdLoadCallback(
+        onAdLoaded: (ad) {
+          _preloadCompleter = null;
+          if (_isPro || isHourlyAdCapReached) {
+            ad.dispose();
+            if (!completer.isCompleted) completer.complete(null);
+            return;
+          }
+          _preloadedAd = ad;
+          debugPrint('[DraftLineAds] Preloaded rewarded ad ready');
+          if (!completer.isCompleted) completer.complete(ad);
+        },
+        onAdFailedToLoad: (error) {
+          _preloadCompleter = null;
+          debugPrint('[DraftLineAds] Preload failed (${error.code}): ${error.message}');
+          if (!completer.isCompleted) completer.complete(null);
+        },
+      ),
+    );
+
+    return completer.future;
+  }
 
   Future<void> init() async {
     await _loadProState();
@@ -109,6 +179,7 @@ class MonetizationService extends ChangeNotifier {
       if (!kIsWeb && Platform.isAndroid) {
         await MobileAds.instance.initialize();
         _adsInitialized = true;
+        unawaited(_preloadRewardedAd());
       }
     } catch (_) {
       _adsInitialized = false;
@@ -137,8 +208,8 @@ class MonetizationService extends ChangeNotifier {
       final file = await _flagFile();
       if (await file.exists()) {
         _isLifetimePro = true;
-    _previewUntil = null;
-    _saveProState();
+        _previewUntil = null;
+        await _saveProState();
         notifyListeners();
       }
     } catch (_) {}
@@ -147,6 +218,8 @@ class MonetizationService extends ChangeNotifier {
   Future<void> unlockPro() async {
     _isLifetimePro = true;
     _previewUntil = null;
+    _preloadedAd?.dispose();
+    _preloadedAd = null;
     await _saveProState();
     notifyListeners();
   }
@@ -194,66 +267,85 @@ class MonetizationService extends ChangeNotifier {
     }
   }
 
-  /// Shows a rewarded ad before free PDF export; resolves true immediately if Pro
-  /// or if offline/ad network is unreachable so writers are never locked out of their scripts.
+  Future<bool> _showRewardedAd(RewardedAd ad) {
+    final completer = Completer<bool>();
+    var earned = false;
+    ad.fullScreenContentCallback = FullScreenContentCallback(
+      onAdShowedFullScreenContent: (ad) {
+        _adImpressionTimes.add(DateTime.now());
+        _pruneOldImpressions();
+        unawaited(_saveProState());
+        debugPrint(
+          '[DraftLineAds] Impression recorded (${_adImpressionTimes.length}/$maxRewardedAdsPerHour in past hour)',
+        );
+      },
+      onAdDismissedFullScreenContent: (ad) {
+        ad.dispose();
+        if (!isHourlyAdCapReached) {
+          unawaited(_preloadRewardedAd());
+        }
+        if (!completer.isCompleted) {
+          completer.complete(earned);
+        }
+      },
+      onAdFailedToShowFullScreenContent: (ad, error) {
+        ad.dispose();
+        if (!isHourlyAdCapReached) {
+          unawaited(_preloadRewardedAd());
+        }
+        debugPrint('[DraftLineAds] Show failed (${error.code}): ${error.message}');
+        if (!completer.isCompleted) {
+          completer.complete(true);
+        }
+      },
+    );
+    ad.show(
+      onUserEarnedReward: (_, __) {
+        earned = true;
+      },
+    );
+    return completer.future;
+  }
+
+  /// Shows a rewarded ad before free import/export (capped at 6 per rolling hour);
+  /// resolves true immediately if Pro, capped, or offline.
   Future<bool> authorizePdfExport() async {
+    final count = recentAdImpressionsCount;
+    debugPrint(
+      '[DraftLineAds] authorizePdfExport isPro=$_isPro init=$_adsInitialized cap=$count/$maxRewardedAdsPerHour preloaded=${_preloadedAd != null} inFlight=${_preloadCompleter != null}',
+    );
     if (_isPro) return true;
     if (!_adsInitialized) return true;
+    if (count >= maxRewardedAdsPerHour) {
+      debugPrint('[DraftLineAds] Hourly cap ($maxRewardedAdsPerHour/hr) reached; bypassing ad');
+      return true;
+    }
 
-    final completer = Completer<bool>();
-    var adLoaded = false;
-    final loadTimeout = Timer(const Duration(seconds: 10), () {
-      if (!adLoaded && !completer.isCompleted) {
-        completer.complete(true);
-      }
-    });
+    final readyAd = _preloadedAd;
+    if (readyAd != null) {
+      _preloadedAd = null;
+      return _showRewardedAd(readyAd);
+    }
 
-    RewardedAd.load(
-      adUnitId: _effectiveRewardedAdUnitId,
-      request: const AdRequest(),
-      rewardedAdLoadCallback: RewardedAdLoadCallback(
-        onAdLoaded: (ad) {
-          adLoaded = true;
-          loadTimeout.cancel();
-          if (completer.isCompleted) {
-            ad.dispose();
-            return;
-          }
-          var earned = false;
-          ad.fullScreenContentCallback = FullScreenContentCallback(
-            onAdDismissedFullScreenContent: (ad) {
-              ad.dispose();
-              if (!completer.isCompleted) {
-                completer.complete(earned);
-              }
-            },
-            onAdFailedToShowFullScreenContent: (ad, error) {
-              ad.dispose();
-              if (!completer.isCompleted) {
-                completer.complete(true);
-              }
-            },
-          );
-          ad.show(
-            onUserEarnedReward: (_, __) {
-              earned = true;
-            },
-          );
-        },
-        onAdFailedToLoad: (_) {
-          loadTimeout.cancel();
-          if (!completer.isCompleted) {
-            completer.complete(true);
-          }
-        },
-      ),
+    final fetchedAd = await _preloadRewardedAd().timeout(
+      const Duration(seconds: 25),
+      onTimeout: () {
+        debugPrint('[DraftLineAds] Timed out waiting 25s for ad');
+        return null;
+      },
     );
-
-    return completer.future;
+    if (fetchedAd == null) {
+      return true;
+    }
+    if (identical(_preloadedAd, fetchedAd)) {
+      _preloadedAd = null;
+    }
+    return _showRewardedAd(fetchedAd);
   }
 
   @override
   void dispose() {
+    _preloadedAd?.dispose();
     _purchaseSub?.cancel();
     super.dispose();
   }

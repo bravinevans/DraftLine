@@ -206,7 +206,7 @@ class _ExportScreenState extends State<ExportScreen> {
   }
 
   Future<bool> _authorizeWithFeedback() async {
-    if (!widget.monetization.isPro && mounted) {
+    if (!widget.monetization.isPro && !widget.monetization.isHourlyAdCapReached && mounted) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
