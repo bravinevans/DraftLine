@@ -1908,7 +1908,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'Choose how DraftLine should process your file:',
+              'Choose your script format:',
               style: TextStyle(
                 fontSize: 13,
                 color: cs.onSurface.withValues(alpha: 0.72),
@@ -1916,7 +1916,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             ),
             const SizedBox(height: 14),
             OutlinedButton(
-              onPressed: () => Navigator.of(ctx).pop('formatted'),
+              onPressed: () => Navigator.of(ctx).pop('fdx'),
               style: OutlinedButton.styleFrom(
                 alignment: Alignment.centerLeft,
                 padding: const EdgeInsets.all(14),
@@ -1928,22 +1928,72 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Row(
+                  Row(
                     children: [
-                      Icon(Icons.description_outlined, size: 18),
-                      SizedBox(width: 8),
-                      Text(
-                        'Formatted Screenplay',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w700,
-                          fontSize: 14,
+                      const Icon(Icons.description_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isPro
+                              ? 'Final Draft (.fdx)'
+                              : 'Final Draft (.fdx) • Pro',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Fountain (.fountain) or WGA PDF — imports scenes directly',
+                    isPro
+                        ? 'Final Draft XML (.fdx) — imports scenes, dialogue & revisions'
+                        : 'Pro Studio feature (\$2 Lifetime, zero ads) — imports .fdx directly',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: cs.onSurface.withValues(alpha: 0.65),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton(
+              onPressed: () => Navigator.of(ctx).pop('fountain'),
+              style: OutlinedButton.styleFrom(
+                alignment: Alignment.centerLeft,
+                padding: const EdgeInsets.all(14),
+                side: BorderSide(color: cs.outline),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.description_outlined, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          isPro
+                              ? 'Fountain / WGA PDF'
+                              : 'Fountain (.fountain) • Ad',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    isPro
+                        ? 'Fountain (.fountain) or WGA PDF — imports scenes directly'
+                        : 'Watch a short ad to import .fountain or formatted WGA PDF',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: cs.onSurface.withValues(alpha: 0.65),
@@ -2007,20 +2057,84 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     );
 
     if (mode == null || !mounted) return;
-    await _importScriptWithMode(isPlainText: mode == 'plain');
+
+    if (mode == 'fdx' && !widget.monetization.isPro) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Final Draft (.fdx) import is a Pro Studio feature (\$2 Lifetime, zero ads).',
+            ),
+          ),
+        );
+      return;
+    }
+
+    await _importScriptWithMode(mode: mode);
   }
 
-  Future<void> _importScriptWithMode({required bool isPlainText}) async {
-    const typeGroup = XTypeGroup(
-      label: 'Screenplay (.fountain, .pdf, .txt)',
-      extensions: ['fountain', 'pdf', 'txt'],
-    );
-    final file = await openFile(acceptedTypeGroups: [typeGroup]);
+  Future<void> _importScriptWithMode({required String mode}) async {
+    final file = await openFile();
     if (file == null) return;
 
     final pathLower = file.path.toLowerCase();
+    final isFdx = pathLower.endsWith('.fdx');
+    final isFountain = pathLower.endsWith('.fountain');
+    final isPdf = pathLower.endsWith('.pdf');
+    final isTxt = pathLower.endsWith('.txt');
+
+    if (!isFdx && !isFountain && !isPdf && !isTxt) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Unsupported file. Select a .fdx, .fountain, .pdf, or .txt script.',
+              ),
+            ),
+          );
+      }
+      return;
+    }
+
+    if (isFdx && !widget.monetization.isPro) {
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Final Draft (.fdx) import is a Pro Studio feature (\$2 Lifetime, zero ads).',
+              ),
+            ),
+          );
+      }
+      return;
+    }
+
+    final fallbackTitle = file.name
+        .replaceAll(RegExp(r'\.(fdx|fountain|pdf|txt)$', caseSensitive: false), '')
+        .toUpperCase();
+    final newId = 'scr_${DateTime.now().microsecondsSinceEpoch}';
+
+    if (isFdx) {
+      final xml = await File(file.path).readAsString();
+      final imported = FdxImporter.import(
+        xml,
+        id: newId,
+        fallbackTitle: fallbackTitle,
+      );
+      await widget.repository.save(imported);
+      await _loadScripts();
+      if (!mounted) return;
+      _openEditor(imported);
+      return;
+    }
+
     String content;
-    if (pathLower.endsWith('.pdf')) {
+    if (isPdf) {
       final bytes = await File(file.path).readAsBytes();
       content = _extractPlainTextFromPdfBytes(bytes);
       if (content.trim().isEmpty) {
@@ -2039,31 +2153,31 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       content = await File(file.path).readAsString();
     }
 
-    if (isPlainText) {
-      if (!widget.monetization.isPro) {
-        final allowed = await widget.monetization.authorizePdfExport();
-        if (!allowed) {
-          if (!mounted) return;
-          final msg = widget.monetization.isCooldownActive
-              ? 'Hourly ad limit reached — next free Smart Auto-Format in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
-              : 'Finish the short clip to run Smart Auto-Format';
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(SnackBar(content: Text(msg)));
-          return;
-        }
+    final isPlainText = mode == 'plain';
+    if (!widget.monetization.isPro) {
+      final allowed = await widget.monetization.authorizePdfExport();
+      if (!allowed) {
+        if (!mounted) return;
+        final actionLabel = isPlainText ? 'Smart Auto-Format' : 'Fountain import';
+        final msg = widget.monetization.isCooldownActive
+            ? 'Hourly ad limit reached — next free $actionLabel in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
+            : 'Finish the short clip to unlock $actionLabel';
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(msg)));
+        return;
       }
+    }
+
+    if (isPlainText) {
       content = _smartAutoFormatScreenplayText(content);
     }
 
     if (!mounted) return;
 
-    final fallbackTitle = file.name
-        .replaceAll(RegExp(r'\.(fountain|pdf|txt)$', caseSensitive: false), '')
-        .toUpperCase();
     var imported = FountainCodec.decode(
       content,
-      id: 'scr_${DateTime.now().microsecondsSinceEpoch}',
+      id: newId,
     );
     if (imported.title == 'UNTITLED SCRIPT' && fallbackTitle.trim().isNotEmpty) {
       imported = imported.copyWith(
