@@ -219,6 +219,16 @@ class _ExportScreenState extends State<ExportScreen> {
     return widget.monetization.authorizePdfExport();
   }
 
+  void _showExportBlockedSnackBar(String formatLabel) {
+    if (!mounted) return;
+    final msg = widget.monetization.isCooldownActive
+        ? '6/hr limit reached — next free export in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
+        : 'Finish the short clip to unlock free $formatLabel export';
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg)));
+  }
+
   Future<void> _exportPdf({
     String? overrideTitle,
     List<ScriptBlock>? overrideBlocks,
@@ -229,13 +239,7 @@ class _ExportScreenState extends State<ExportScreen> {
       final permitted =
           isSidesExport ? true : await _authorizeWithFeedback();
       if (!permitted) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Watch the short reward clip to unlock free PDF export.'),
-            ),
-          );
-        }
+        _showExportBlockedSnackBar('PDF');
         return;
       }
 
@@ -286,13 +290,7 @@ class _ExportScreenState extends State<ExportScreen> {
     try {
       final allowed = await _authorizeWithFeedback();
       if (!allowed || !mounted) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Watch the short reward clip to unlock free Fountain export.'),
-            ),
-          );
-        }
+        _showExportBlockedSnackBar('Fountain');
         return;
       }
       final current = _buildUpdatedScript();

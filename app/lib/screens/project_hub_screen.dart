@@ -2044,13 +2044,12 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         final allowed = await widget.monetization.authorizePdfExport();
         if (!allowed) {
           if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Watch the short reward clip to run Smart Auto-Format.',
-              ),
-            ),
-          );
+          final msg = widget.monetization.isCooldownActive
+              ? '6/hr limit reached — next free Smart Auto-Format in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
+              : 'Finish the short clip to run Smart Auto-Format';
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(msg)));
           return;
         }
       }

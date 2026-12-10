@@ -10,6 +10,7 @@ class MonetizationService extends ChangeNotifier {
   static const String proProductId = 'draftline_pro_lifetime';
   static const int maxRewardedAdsPerHour = 6;
   static const Duration _adCapWindow = Duration(hours: 1);
+  static const Duration postCapCooldown = Duration(minutes: 5);
 
   // Google official Android Rewarded Ad test unit ID
   static const String _testRewardedAdUnitId =
@@ -27,6 +28,7 @@ class MonetizationService extends ChangeNotifier {
   bool _hasUsedPreview = false;
   DateTime? _previewUntil;
   final List<DateTime> _adImpressionTimes = [];
+  DateTime? _nextFreeExportAllowedAt;
 
   bool get isLifetimePro => _isLifetimePro;
   bool get hasUsedPreview => _hasUsedPreview;
@@ -51,6 +53,9 @@ class MonetizationService extends ChangeNotifier {
   void _pruneOldImpressions() {
     final cutoff = DateTime.now().subtract(_adCapWindow);
     _adImpressionTimes.removeWhere((t) => t.isBefore(cutoff));
+    if (_adImpressionTimes.length < maxRewardedAdsPerHour) {
+      _nextFreeExportAllowedAt = null;
+    }
   }
 
   int get recentAdImpressionsCount {
@@ -60,6 +65,30 @@ class MonetizationService extends ChangeNotifier {
 
   bool get isHourlyAdCapReached =>
       recentAdImpressionsCount >= maxRewardedAdsPerHour;
+
+  bool get isCooldownActive {
+    if (_isPro || !isHourlyAdCapReached || _nextFreeExportAllowedAt == null) {
+      return false;
+    }
+    return DateTime.now().isBefore(_nextFreeExportAllowedAt!);
+  }
+
+  Duration get remainingCooldown {
+    if (!isCooldownActive) return Duration.zero;
+    final diff = _nextFreeExportAllowedAt!.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  String get cooldownRemainingLabel {
+    final rem = remainingCooldown;
+    if (rem <= Duration.zero) return '0s';
+    final mins = rem.inMinutes;
+    final secs = rem.inSeconds % 60;
+    if (mins > 0) {
+      return '${mins}m ${secs.toString().padLeft(2, '0')}s';
+    }
+    return '${secs}s';
+  }
 
   Future<File?> _proStateFile() async {
     try {
@@ -81,6 +110,8 @@ class MonetizationService extends ChangeNotifier {
         'previewUntilMs': _previewUntil?.millisecondsSinceEpoch,
         'adImpressionTimesMs':
             _adImpressionTimes.map((t) => t.millisecondsSinceEpoch).toList(),
+        'nextFreeExportAllowedAtMs':
+            _nextFreeExportAllowedAt?.millisecondsSinceEpoch,
       }));
     } catch (_) {}
   }
@@ -109,8 +140,15 @@ class MonetizationService extends ChangeNotifier {
                   .whereType<int>()
                   .map((ms) => DateTime.fromMillisecondsSinceEpoch(ms)),
             );
-          _pruneOldImpressions();
         }
+        final nextAllowedMs = map['nextFreeExportAllowedAtMs'] as int?;
+        if (nextAllowedMs != null) {
+          final dt = DateTime.fromMillisecondsSinceEpoch(nextAllowedMs);
+          if (DateTime.now().isBefore(dt)) {
+            _nextFreeExportAllowedAt = dt;
+          }
+        }
+        _pruneOldImpressions();
       }
     } catch (_) {}
   }
@@ -209,6 +247,7 @@ class MonetizationService extends ChangeNotifier {
       if (await file.exists()) {
         _isLifetimePro = true;
         _previewUntil = null;
+        _nextFreeExportAllowedAt = null;
         await _saveProState();
         notifyListeners();
       }
@@ -218,6 +257,7 @@ class MonetizationService extends ChangeNotifier {
   Future<void> unlockPro() async {
     _isLifetimePro = true;
     _previewUntil = null;
+    _nextFreeExportAllowedAt = null;
     _preloadedAd?.dispose();
     _preloadedAd = null;
     await _saveProState();
@@ -274,6 +314,9 @@ class MonetizationService extends ChangeNotifier {
       onAdShowedFullScreenContent: (ad) {
         _adImpressionTimes.add(DateTime.now());
         _pruneOldImpressions();
+        if (_adImpressionTimes.length >= maxRewardedAdsPerHour) {
+          _nextFreeExportAllowedAt = DateTime.now().add(postCapCooldown);
+        }
         unawaited(_saveProState());
         debugPrint(
           '[DraftLineAds] Impression recorded (${_adImpressionTimes.length}/$maxRewardedAdsPerHour in past hour)',
@@ -307,17 +350,30 @@ class MonetizationService extends ChangeNotifier {
     return completer.future;
   }
 
-  /// Shows a rewarded ad before free import/export (capped at 6 per rolling hour);
-  /// resolves true immediately if Pro, capped, or offline.
+  /// Authorizes free import/export:
+  /// - 0..5 ads in rolling hour: plays a rewarded ad for instant export
+  /// - 6+ ads in rolling hour: enforces a 5-minute cooldown between free exports
+  /// - Pro or offline/unreachable ad network: resolves true immediately
   Future<bool> authorizePdfExport() async {
     final count = recentAdImpressionsCount;
     debugPrint(
-      '[DraftLineAds] authorizePdfExport isPro=$_isPro init=$_adsInitialized cap=$count/$maxRewardedAdsPerHour preloaded=${_preloadedAd != null} inFlight=${_preloadCompleter != null}',
+      '[DraftLineAds] authorizePdfExport isPro=$_isPro init=$_adsInitialized cap=$count/$maxRewardedAdsPerHour cooldown=${isCooldownActive ? cooldownRemainingLabel : 'none'} preloaded=${_preloadedAd != null} inFlight=${_preloadCompleter != null}',
     );
     if (_isPro) return true;
     if (!_adsInitialized) return true;
+
     if (count >= maxRewardedAdsPerHour) {
-      debugPrint('[DraftLineAds] Hourly cap ($maxRewardedAdsPerHour/hr) reached; bypassing ad');
+      if (isCooldownActive) {
+        debugPrint(
+          '[DraftLineAds] Post-cap cooldown active ($cooldownRemainingLabel remaining)',
+        );
+        return false;
+      }
+      _nextFreeExportAllowedAt = DateTime.now().add(postCapCooldown);
+      unawaited(_saveProState());
+      debugPrint(
+        '[DraftLineAds] Post-cap export granted; next 5m cooldown started',
+      );
       return true;
     }
 
