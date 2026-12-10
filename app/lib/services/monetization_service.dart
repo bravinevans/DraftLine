@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 class MonetizationService extends ChangeNotifier {
   static const String proProductId = 'draftline_pro_lifetime';
   static const int maxRewardedAdsPerHour = 6;
+  static const int _minAdsBeforeNoFillCap = 3;
   static const Duration _adCapWindow = Duration(hours: 1);
   static const Duration postCapCooldown = Duration(minutes: 5);
 
@@ -51,9 +52,11 @@ class MonetizationService extends ChangeNotifier {
   }
 
   void _pruneOldImpressions() {
-    final cutoff = DateTime.now().subtract(_adCapWindow);
+    final now = DateTime.now();
+    final cutoff = now.subtract(_adCapWindow);
     _adImpressionTimes.removeWhere((t) => t.isBefore(cutoff));
-    if (_adImpressionTimes.length < maxRewardedAdsPerHour) {
+    if (_nextFreeExportAllowedAt != null &&
+        !now.isBefore(_nextFreeExportAllowedAt!)) {
       _nextFreeExportAllowedAt = null;
     }
   }
@@ -67,9 +70,9 @@ class MonetizationService extends ChangeNotifier {
       recentAdImpressionsCount >= maxRewardedAdsPerHour;
 
   bool get isCooldownActive {
-    if (_isPro || !isHourlyAdCapReached || _nextFreeExportAllowedAt == null) {
-      return false;
-    }
+    if (_isPro) return false;
+    _pruneOldImpressions();
+    if (_nextFreeExportAllowedAt == null) return false;
     return DateTime.now().isBefore(_nextFreeExportAllowedAt!);
   }
 
@@ -175,7 +178,7 @@ class MonetizationService extends ChangeNotifier {
   StreamSubscription<List<PurchaseDetails>>? _purchaseSub;
 
   Future<RewardedAd?> _preloadRewardedAd() {
-    if (_isPro || !_adsInitialized || isHourlyAdCapReached) {
+    if (_isPro || !_adsInitialized || isHourlyAdCapReached || isCooldownActive) {
       return Future.value(null);
     }
     if (_preloadedAd != null) return Future.value(_preloadedAd);
@@ -190,7 +193,7 @@ class MonetizationService extends ChangeNotifier {
       rewardedAdLoadCallback: RewardedAdLoadCallback(
         onAdLoaded: (ad) {
           _preloadCompleter = null;
-          if (_isPro || isHourlyAdCapReached) {
+          if (_isPro || isHourlyAdCapReached || isCooldownActive) {
             ad.dispose();
             if (!completer.isCompleted) completer.complete(null);
             return;
@@ -307,24 +310,32 @@ class MonetizationService extends ChangeNotifier {
     }
   }
 
+  void _recordAdImpression() {
+    _adImpressionTimes.add(DateTime.now());
+    _pruneOldImpressions();
+    if (_adImpressionTimes.length >= maxRewardedAdsPerHour) {
+      _nextFreeExportAllowedAt = DateTime.now().add(postCapCooldown);
+    }
+    unawaited(_saveProState());
+    debugPrint(
+      '[DraftLineAds] Impression recorded (${_adImpressionTimes.length}/$maxRewardedAdsPerHour in past hour)',
+    );
+  }
+
   Future<bool> _showRewardedAd(RewardedAd ad) {
     final completer = Completer<bool>();
     var earned = false;
+    var impressionRecorded = false;
     ad.fullScreenContentCallback = FullScreenContentCallback(
       onAdShowedFullScreenContent: (ad) {
-        _adImpressionTimes.add(DateTime.now());
-        _pruneOldImpressions();
-        if (_adImpressionTimes.length >= maxRewardedAdsPerHour) {
-          _nextFreeExportAllowedAt = DateTime.now().add(postCapCooldown);
+        if (!impressionRecorded) {
+          impressionRecorded = true;
+          _recordAdImpression();
         }
-        unawaited(_saveProState());
-        debugPrint(
-          '[DraftLineAds] Impression recorded (${_adImpressionTimes.length}/$maxRewardedAdsPerHour in past hour)',
-        );
       },
       onAdDismissedFullScreenContent: (ad) {
         ad.dispose();
-        if (!isHourlyAdCapReached) {
+        if (!isHourlyAdCapReached && !isCooldownActive) {
           unawaited(_preloadRewardedAd());
         }
         if (!completer.isCompleted) {
@@ -333,7 +344,7 @@ class MonetizationService extends ChangeNotifier {
       },
       onAdFailedToShowFullScreenContent: (ad, error) {
         ad.dispose();
-        if (!isHourlyAdCapReached) {
+        if (!isHourlyAdCapReached && !isCooldownActive) {
           unawaited(_preloadRewardedAd());
         }
         debugPrint('[DraftLineAds] Show failed (${error.code}): ${error.message}');
@@ -345,34 +356,41 @@ class MonetizationService extends ChangeNotifier {
     ad.show(
       onUserEarnedReward: (_, __) {
         earned = true;
+        if (!impressionRecorded) {
+          impressionRecorded = true;
+          _recordAdImpression();
+        }
       },
     );
     return completer.future;
   }
 
   /// Authorizes free import/export:
-  /// - 0..5 ads in rolling hour: plays a rewarded ad for instant export
-  /// - 6+ ads in rolling hour: enforces a 5-minute cooldown between free exports
-  /// - Pro or offline/unreachable ad network: resolves true immediately
+  /// - Enforces active 5-minute cooldown first whenever triggered
+  /// - Plays a rewarded ad up to 6/hr (or until AdMob caps fill after 3+ ads)
+  /// - Grants one export when the cap hits and starts the 5-minute cooldown
+  /// - Pro or cold offline state resolves true immediately
   Future<bool> authorizePdfExport() async {
     final count = recentAdImpressionsCount;
     debugPrint(
       '[DraftLineAds] authorizePdfExport isPro=$_isPro init=$_adsInitialized cap=$count/$maxRewardedAdsPerHour cooldown=${isCooldownActive ? cooldownRemainingLabel : 'none'} preloaded=${_preloadedAd != null} inFlight=${_preloadCompleter != null}',
     );
     if (_isPro) return true;
+
+    if (isCooldownActive) {
+      debugPrint(
+        '[DraftLineAds] Post-cap cooldown active ($cooldownRemainingLabel remaining)',
+      );
+      return false;
+    }
+
     if (!_adsInitialized) return true;
 
     if (count >= maxRewardedAdsPerHour) {
-      if (isCooldownActive) {
-        debugPrint(
-          '[DraftLineAds] Post-cap cooldown active ($cooldownRemainingLabel remaining)',
-        );
-        return false;
-      }
       _nextFreeExportAllowedAt = DateTime.now().add(postCapCooldown);
       unawaited(_saveProState());
       debugPrint(
-        '[DraftLineAds] Post-cap export granted; next 5m cooldown started',
+        '[DraftLineAds] Hourly cap reached; export granted & 5m cooldown started',
       );
       return true;
     }
@@ -391,6 +409,13 @@ class MonetizationService extends ChangeNotifier {
       },
     );
     if (fetchedAd == null) {
+      if (recentAdImpressionsCount >= _minAdsBeforeNoFillCap) {
+        _nextFreeExportAllowedAt = DateTime.now().add(postCapCooldown);
+        unawaited(_saveProState());
+        debugPrint(
+          '[DraftLineAds] AdMob fill cap reached at $recentAdImpressionsCount ads; 5m cooldown started',
+        );
+      }
       return true;
     }
     if (identical(_preloadedAd, fetchedAd)) {

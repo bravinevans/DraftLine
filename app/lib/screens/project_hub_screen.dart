@@ -2045,7 +2045,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         if (!allowed) {
           if (!mounted) return;
           final msg = widget.monetization.isCooldownActive
-              ? '6/hr limit reached — next free Smart Auto-Format in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
+              ? 'Hourly ad limit reached — next free Smart Auto-Format in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
               : 'Finish the short clip to run Smart Auto-Format';
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()

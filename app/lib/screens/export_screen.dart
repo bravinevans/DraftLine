@@ -222,7 +222,7 @@ class _ExportScreenState extends State<ExportScreen> {
   void _showExportBlockedSnackBar(String formatLabel) {
     if (!mounted) return;
     final msg = widget.monetization.isCooldownActive
-        ? '6/hr limit reached — next free export in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
+        ? 'Hourly ad limit reached — next free export in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
         : 'Finish the short clip to unlock free $formatLabel export';
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
