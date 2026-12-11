@@ -239,35 +239,72 @@ class _EditorScreenState extends State<EditorScreen> {
     });
   }
 
-  Screenplay _syncScriptFromBlocks() {
+  List<ScriptBlock> _normalizeBlocksForSceneLocking(
+    List<ScriptBlock> source, {
+    required bool locked,
+    bool syncControllerText = false,
+  }) {
     var sceneNum = 0;
-    String lastLockedBase = '0';
+    var lastLockedBase = '0';
     var subIndex = 0;
+    final usedNumbers = <String>{};
+
+    if (locked) {
+      for (final b in source) {
+        if (b.type == BlockType.sceneHeading) {
+          final existing = b.sceneNumber?.trim() ?? '';
+          if (existing.isNotEmpty) usedNumbers.add(existing);
+        }
+      }
+    }
+
     final normalized = <ScriptBlock>[];
-    for (final b in _blocks) {
-      final rawText = _controllers[b.id]?.text ?? b.text;
+    for (final b in source) {
+      final rawText =
+          syncControllerText ? (_controllers[b.id]?.text ?? b.text) : b.text;
       final text = _requiresUppercase(b.type) ? rawText.toUpperCase() : rawText;
       if (b.type == BlockType.sceneHeading) {
         sceneNum++;
-        if (_script.scenesLocked) {
+        if (locked) {
           final existing = b.sceneNumber?.trim() ?? '';
           if (existing.isNotEmpty) {
             lastLockedBase = existing.replaceAll(RegExp(r'[A-Z]+$'), '');
             subIndex = 0;
             normalized.add(b.copyWith(text: text, sceneNumber: existing));
           } else {
-            subIndex++;
-            final suffix = String.fromCharCode(64 + subIndex.clamp(1, 26));
-            final abNum = '${lastLockedBase == '0' ? '1' : lastLockedBase}$suffix';
+            final base = lastLockedBase == '0' ? '1' : lastLockedBase;
+            String abNum;
+            do {
+              subIndex++;
+              final suffix = String.fromCharCode(64 + subIndex.clamp(1, 26));
+              abNum = '$base$suffix';
+            } while (usedNumbers.contains(abNum));
+            usedNumbers.add(abNum);
             normalized.add(b.copyWith(text: text, sceneNumber: abNum));
           }
         } else {
           normalized.add(b.copyWith(text: text, sceneNumber: '$sceneNum'));
         }
       } else {
-        normalized.add(b.copyWith(text: text));
+        normalized.add(b.copyWith(text: text, clearSceneNumber: true));
       }
     }
+    return normalized;
+  }
+
+  void _recomputeSceneNumbersInPlace() {
+    _blocks = _normalizeBlocksForSceneLocking(
+      _blocks,
+      locked: _script.scenesLocked,
+    );
+  }
+
+  Screenplay _syncScriptFromBlocks() {
+    final normalized = _normalizeBlocksForSceneLocking(
+      _blocks,
+      locked: _script.scenesLocked,
+      syncControllerText: true,
+    );
     _blocks = normalized;
     _script = _script.copyWith(
       blocks: _blocks,
@@ -309,6 +346,7 @@ class _EditorScreenState extends State<EditorScreen> {
         _pushUndoSnapshot();
         setState(() {
           _updateBlockAt(index, text: value.toUpperCase(), type: BlockType.sceneHeading);
+        _recomputeSceneNumbersInPlace();
         });
         return;
       }
@@ -375,6 +413,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _registerBlock(newBlock);
     setState(() {
       _blocks.insert(index + 1, newBlock);
+      _recomputeSceneNumbersInPlace();
       _focusedIdNotifier.value = newBlock.id;
     });
     _scheduleSave();
@@ -389,6 +428,7 @@ class _EditorScreenState extends State<EditorScreen> {
     _pushUndoSnapshot();
     setState(() {
       _updateBlockAt(idx, type: newType);
+      _recomputeSceneNumbersInPlace();
     });
   }
 
@@ -402,6 +442,7 @@ class _EditorScreenState extends State<EditorScreen> {
 
     setState(() {
       _blocks.removeAt(index);
+      _recomputeSceneNumbersInPlace();
       _focusedIdNotifier.value = _blocks[prevIndex].id;
     });
 
@@ -936,7 +977,7 @@ class _EditorScreenState extends State<EditorScreen> {
                           return ListTile(
                             dense: true,
                             title: Text(
-                              '${idx + 1}. ${sceneBlock.text.isEmpty ? 'UNTITLED SCENE' : sceneBlock.text}',
+                              '${(sceneBlock.sceneNumber?.isNotEmpty ?? false) ? sceneBlock.sceneNumber! : '${idx + 1}'}. ${sceneBlock.text.isEmpty ? 'UNTITLED SCENE' : sceneBlock.text}',
                               style: const TextStyle(
                                 fontFamily: 'CourierPrime',
                                 fontWeight: FontWeight.w700,
@@ -1068,8 +1109,19 @@ class _EditorScreenState extends State<EditorScreen> {
                   );
                   return;
                 }
+                final nextLocked = !_script.scenesLocked;
+                if (nextLocked) {
+                  _blocks = _normalizeBlocksForSceneLocking(
+                    _blocks,
+                    locked: false,
+                    syncControllerText: true,
+                  );
+                }
+                setState(() {
+                  _script = _script.copyWith(scenesLocked: nextLocked);
+                  _recomputeSceneNumbersInPlace();
+                });
                 final synced = _syncScriptFromBlocks();
-                final nextLocked = !synced.scenesLocked;
                 setState(() {
                   _script = synced.copyWith(scenesLocked: nextLocked);
                 });
@@ -1079,8 +1131,8 @@ class _EditorScreenState extends State<EditorScreen> {
                   SnackBar(
                     content: Text(
                       nextLocked
-                          ? 'Scene numbers locked (new scenes use 4A, 4B).'
-                          : 'Scene numbers unlocked.',
+                          ? 'Scene numbers locked (new scenes use A/B numbering).'
+                          : 'Scene numbers unlocked and renumbered.',
                     ),
                   ),
                 );
@@ -1124,7 +1176,14 @@ class _EditorScreenState extends State<EditorScreen> {
               const PopupMenuItem(value: 'snapshots', child: Text('Draft Snapshots (Pro)')),
               const PopupMenuItem(value: 'bible', child: Text('Characters & Locations')),
               const PopupMenuItem(value: 'smart_paste', child: Text('Smart Auto-Format Paste (Pro)')),
-              const PopupMenuItem(value: 'lock_scenes', child: Text('Lock Scene Numbers A/B (Pro)')),
+              PopupMenuItem(
+                value: 'lock_scenes',
+                child: Text(
+                  _script.scenesLocked
+                      ? 'Unlock Scene Numbers'
+                      : 'Lock Scene Numbers A/B (Pro)',
+                ),
+              ),
               const PopupMenuItem(value: 'find', child: Text('Find & Replace')),
               const PopupMenuItem(value: 'tag', child: Text('Tag Line to Breakdown')),
               const PopupMenuItem(value: 'breakdown', child: Text('Breakdown Report')),
@@ -1172,6 +1231,7 @@ class _EditorScreenState extends State<EditorScreen> {
                       controller: ctrl,
                       focusNode: node,
                       isFocused: block.id == focusedId,
+                      showSceneNumbers: _script.scenesLocked,
                       enforceUppercase: _requiresUppercase(block.type),
                       revisionColor: _revisionIndicatorColor(
                         block.revision,
@@ -1313,6 +1373,7 @@ class _ScreenplayBlockRow extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.isFocused,
+    required this.showSceneNumbers,
     required this.enforceUppercase,
     required this.revisionColor,
     required this.onChanged,
@@ -1323,6 +1384,7 @@ class _ScreenplayBlockRow extends StatelessWidget {
   final TextEditingController controller;
   final FocusNode focusNode;
   final bool isFocused;
+  final bool showSceneNumbers;
   final bool enforceUppercase;
   final Color revisionColor;
   final ValueChanged<String> onChanged;
@@ -1378,11 +1440,37 @@ class _ScreenplayBlockRow extends StatelessWidget {
         hint = 'CUT TO:';
     }
 
+    final sceneNum = block.sceneNumber?.trim() ?? '';
+    final renderSceneNum = showSceneNumbers &&
+        block.type == BlockType.sceneHeading &&
+        sceneNum.isNotEmpty;
+
     return Padding(
       padding: margin,
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (renderSceneNum)
+            Padding(
+              padding: const EdgeInsets.only(top: 3, right: 6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: cs.outlineVariant, width: 1),
+                ),
+                child: Text(
+                  sceneNum,
+                  style: TextStyle(
+                    fontFamily: 'CourierPrime',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: cs.primary,
+                  ),
+                ),
+              ),
+            ),
           Expanded(
             child: Container(
               padding: const EdgeInsets.only(left: 7, right: 4, top: 2, bottom: 2),

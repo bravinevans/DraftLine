@@ -165,7 +165,14 @@ class PdfExporter {
                 _buildSplitDialogueWidgets(b, prevSpeaker, baseStyle, boldStyle),
               );
             } else {
-              widgets.add(_buildBlockWidget(b, baseStyle, boldStyle));
+              widgets.add(
+                _buildBlockWidget(
+                  b,
+                  baseStyle,
+                  boldStyle,
+                  showSceneNumbers: script.scenesLocked,
+                ),
+              );
             }
           }
           return widgets;
@@ -323,8 +330,9 @@ class PdfExporter {
   static pw.Widget _buildBlockWidget(
     ScriptBlock b,
     pw.TextStyle baseStyle,
-    pw.TextStyle boldStyle,
-  ) {
+    pw.TextStyle boldStyle, {
+    bool showSceneNumbers = false,
+  }) {
     final text = b.text.trim();
     final revisionStar = b.isRevised ? '*' : ' ';
 
@@ -377,11 +385,23 @@ class PdfExporter {
         align = pw.TextAlign.right;
     }
 
+    final sceneNum = b.sceneNumber?.trim() ?? '';
+    final renderSceneNum =
+        showSceneNumbers && b.type == BlockType.sceneHeading && sceneNum.isNotEmpty;
+
     return pw.Padding(
       padding: padding,
       child: pw.Row(
         crossAxisAlignment: pw.CrossAxisAlignment.start,
         children: [
+          if (renderSceneNum)
+            pw.SizedBox(
+              width: 38,
+              child: pw.Text(
+                sceneNum,
+                style: boldStyle,
+              ),
+            ),
           pw.Expanded(
             child: pw.Text(
               displayText,
@@ -389,6 +409,15 @@ class PdfExporter {
               textAlign: align,
             ),
           ),
+          if (renderSceneNum)
+            pw.SizedBox(
+              width: 38,
+              child: pw.Text(
+                sceneNum,
+                style: boldStyle,
+                textAlign: pw.TextAlign.right,
+              ),
+            ),
           pw.SizedBox(
             width: 14,
             child: pw.Text(

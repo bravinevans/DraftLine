@@ -42,13 +42,15 @@ class ScriptBlock {
     RevisionColor? revision,
     bool clearRevision = false,
     String? sceneNumber,
+    bool clearSceneNumber = false,
   }) {
     return ScriptBlock(
       id: id ?? this.id,
       type: type ?? this.type,
       text: text ?? this.text,
       revision: clearRevision ? null : (revision ?? this.revision),
-      sceneNumber: sceneNumber ?? this.sceneNumber,
+      sceneNumber:
+          clearSceneNumber ? null : (sceneNumber ?? this.sceneNumber),
     );
   }
 

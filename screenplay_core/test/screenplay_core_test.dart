@@ -135,5 +135,24 @@ We only get one shot at this window.
       expect(pdfBytes.length, greaterThan(1000));
       expect(ascii.decode(pdfBytes.sublist(0, 5)), '%PDF-');
     });
-  });
+  
+    test('renders locked A/B scene numbers in PDF export', () async {
+      final lockedScript = Screenplay(
+        id: 'locked-pdf',
+        titlePage: const TitlePageMeta(title: 'LOCK TEST', author: 'Bravin Evans'),
+        scenesLocked: true,
+        blocks: const [
+          ScriptBlock(
+            id: 's1',
+            type: BlockType.sceneHeading,
+            text: 'INT. BUNKER - NIGHT',
+            sceneNumber: '1A',
+          ),
+        ],
+        updatedAt: DateTime(2026, 12, 12),
+      );
+      final bytes = await PdfExporter.export(lockedScript, includeTitlePage: false);
+      expect(bytes.length, greaterThan(500));
+    });
+});
 }
