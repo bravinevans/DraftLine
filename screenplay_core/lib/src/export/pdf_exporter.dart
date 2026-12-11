@@ -126,11 +126,13 @@ class PdfExporter {
           bottom: 1.0 * PdfPageFormat.inch,
         ),
         header: (context) {
-          if (context.pageNumber == 1) return pw.SizedBox.shrink();
+          final scriptPage =
+              includeTitlePage ? context.pageNumber - 1 : context.pageNumber;
+          if (scriptPage <= 1) return pw.SizedBox.shrink();
           return pw.Container(
             alignment: pw.Alignment.centerRight,
             margin: const pw.EdgeInsets.only(bottom: 12),
-            child: pw.Text('${context.pageNumber}.', style: baseStyle),
+            child: pw.Text('$scriptPage.', style: baseStyle),
           );
         },
         footer: (context) {
@@ -335,12 +337,12 @@ class PdfExporter {
       case BlockType.sceneHeading:
         padding = const pw.EdgeInsets.only(top: 18, bottom: 6);
         style = boldStyle;
-        displayText = _wrapAtWordBoundaries(text.toUpperCase(), 56);
+        displayText = _wrapAtWordBoundaries(text.toUpperCase(), 54);
         align = pw.TextAlign.left;
       case BlockType.action:
         padding = const pw.EdgeInsets.only(top: 6, bottom: 6);
         style = baseStyle;
-        displayText = _wrapAtWordBoundaries(text, 56);
+        displayText = _wrapAtWordBoundaries(text, 54);
         align = pw.TextAlign.left;
       case BlockType.character:
         padding = const pw.EdgeInsets.only(
@@ -357,7 +359,7 @@ class PdfExporter {
         );
         style = baseStyle;
         final wrapped = text.startsWith('(') ? text : '($text)';
-        displayText = _wrapAtWordBoundaries(wrapped, 25);
+        displayText = _wrapAtWordBoundaries(wrapped, 23);
         align = pw.TextAlign.left;
       case BlockType.dialogue:
         padding = const pw.EdgeInsets.only(
@@ -366,7 +368,7 @@ class PdfExporter {
           bottom: 4,
         );
         style = baseStyle;
-        displayText = _wrapAtWordBoundaries(text, 33);
+        displayText = _wrapAtWordBoundaries(text, 31);
         align = pw.TextAlign.left;
       case BlockType.transition:
         padding = const pw.EdgeInsets.only(top: 12, bottom: 6);
