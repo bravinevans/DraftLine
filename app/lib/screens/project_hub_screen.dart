@@ -1980,7 +1980,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                         child: Text(
                           isPro
                               ? 'Fountain / WGA PDF'
-                              : 'Fountain (.fountain) • Ad',
+                              : 'Fountain / WGA PDF • Ad',
                           style: const TextStyle(
                             fontWeight: FontWeight.w700,
                             fontSize: 14,
