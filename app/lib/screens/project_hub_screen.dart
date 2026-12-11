@@ -2078,11 +2078,39 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     final file = await openFile();
     if (file == null) return;
 
-    final pathLower = file.path.toLowerCase();
-    final isFdx = pathLower.endsWith('.fdx');
-    final isFountain = pathLower.endsWith('.fountain');
-    final isPdf = pathLower.endsWith('.pdf');
-    final isTxt = pathLower.endsWith('.txt');
+    final nameLower = Uri.decodeFull(file.name).toLowerCase().trim();
+    final pathLower = Uri.decodeFull(file.path).toLowerCase().trim();
+    bool hasExt(String ext) =>
+        nameLower.endsWith(ext) || pathLower.endsWith(ext);
+
+    final bytes = await file.readAsBytes();
+    final startsWithPdfMagic = bytes.length >= 5 &&
+        bytes[0] == 0x25 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x44 &&
+        bytes[3] == 0x46 &&
+        bytes[4] == 0x2D;
+
+    var isPdf = hasExt('.pdf') || startsWithPdfMagic;
+    var isFdx = !isPdf && hasExt('.fdx');
+    var isFountain = !isPdf && !isFdx && hasExt('.fountain');
+    var isTxt = !isPdf && !isFdx && !isFountain && hasExt('.txt');
+
+    String? decodedText;
+    if (!isPdf) {
+      decodedText = utf8.decode(bytes, allowMalformed: true);
+      if (!isFdx &&
+          RegExp(r'<FinalDraft\b', caseSensitive: false)
+              .hasMatch(decodedText)) {
+        isFdx = true;
+      } else if (!isFdx && !isFountain && !isTxt) {
+        if (mode == 'fountain') {
+          isFountain = true;
+        } else if (mode == 'plain') {
+          isTxt = true;
+        }
+      }
+    }
 
     if (!isFdx && !isFountain && !isPdf && !isTxt) {
       if (mounted) {
@@ -2114,13 +2142,19 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       return;
     }
 
-    final fallbackTitle = file.name
-        .replaceAll(RegExp(r'\.(fdx|fountain|pdf|txt)$', caseSensitive: false), '')
+    final baseName = file.name.trim().isNotEmpty
+        ? Uri.decodeFull(file.name.trim())
+        : Uri.decodeFull(file.path.split('/').last);
+    final fallbackTitle = baseName
+        .replaceAll(
+          RegExp(r'\.(fdx|fountain|pdf|txt)$', caseSensitive: false),
+          '',
+        )
         .toUpperCase();
     final newId = 'scr_${DateTime.now().microsecondsSinceEpoch}';
 
     if (isFdx) {
-      final xml = await File(file.path).readAsString();
+      final xml = decodedText ?? utf8.decode(bytes, allowMalformed: true);
       final imported = FdxImporter.import(
         xml,
         id: newId,
@@ -2135,7 +2169,6 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
 
     String content;
     if (isPdf) {
-      final bytes = await File(file.path).readAsBytes();
       content = _extractPlainTextFromPdfBytes(bytes);
       if (content.trim().isEmpty) {
         if (mounted) {
@@ -2150,7 +2183,7 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
         return;
       }
     } else {
-      content = await File(file.path).readAsString();
+      content = decodedText ?? utf8.decode(bytes, allowMalformed: true);
     }
 
     final isPlainText = mode == 'plain';
@@ -2158,7 +2191,8 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
       final allowed = await widget.monetization.authorizePdfExport();
       if (!allowed) {
         if (!mounted) return;
-        final actionLabel = isPlainText ? 'Smart Auto-Format' : 'Fountain import';
+        final actionLabel =
+            isPlainText ? 'Smart Auto-Format' : 'Fountain import';
         final msg = widget.monetization.isCooldownActive
             ? 'Hourly ad limit reached — next free $actionLabel in ${widget.monetization.cooldownRemainingLabel} (or Go Pro)'
             : 'Finish the short clip to unlock $actionLabel';
