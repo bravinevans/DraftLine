@@ -48,7 +48,10 @@ class PdfExporter {
       color: PdfColors.black,
     );
 
-    final boldStyle = baseStyle.copyWith(font: courierBold);
+    final boldStyle = baseStyle.copyWith(
+      font: courierBold,
+      fontWeight: pw.FontWeight.bold,
+    );
 
     // 1. WGA Standard Title Page
     if (includeTitlePage) {
@@ -245,7 +248,7 @@ class PdfExporter {
       ),
       pw.Padding(
         padding: const pw.EdgeInsets.only(top: 6, left: 2.2 * PdfPageFormat.inch),
-        child: pw.Text('$speaker (CONT\'D)', style: boldStyle),
+        child: pw.Text('$speaker (CONT\'D)', style: baseStyle),
       ),
       _buildBlockWidget(b.copyWith(text: secondHalf), baseStyle, boldStyle),
     ];
@@ -265,6 +268,56 @@ class PdfExporter {
     return null;
   }
 
+  /// Wraps text strictly on word boundaries for 10-pitch 12pt Courier Prime
+  /// so dart_pdf never breaks a word mid-syllable at column edges.
+  static String _wrapAtWordBoundaries(String input, int maxChars) {
+    final paragraphs = input.split('\n');
+    final wrappedParagraphs = <String>[];
+
+    for (final para in paragraphs) {
+      final trimmed = para.trim();
+      if (trimmed.isEmpty) {
+        wrappedParagraphs.add('');
+        continue;
+      }
+      final words = trimmed.split(RegExp(r'\s+'));
+      final lines = <String>[];
+      var current = StringBuffer();
+
+      for (final word in words) {
+        if (current.isEmpty) {
+          if (word.length <= maxChars) {
+            current.write(word);
+          } else {
+            for (var i = 0; i < word.length; i += maxChars) {
+              final end = (i + maxChars < word.length) ? i + maxChars : word.length;
+              lines.add(word.substring(i, end));
+            }
+          }
+        } else if (current.length + 1 + word.length <= maxChars) {
+          current.write(' $word');
+        } else {
+          lines.add(current.toString());
+          current = StringBuffer();
+          if (word.length <= maxChars) {
+            current.write(word);
+          } else {
+            for (var i = 0; i < word.length; i += maxChars) {
+              final end = (i + maxChars < word.length) ? i + maxChars : word.length;
+              lines.add(word.substring(i, end));
+            }
+          }
+        }
+      }
+      if (current.isNotEmpty) {
+        lines.add(current.toString());
+      }
+      wrappedParagraphs.add(lines.join('\n'));
+    }
+
+    return wrappedParagraphs.join('\n');
+  }
+
   static pw.Widget _buildBlockWidget(
     ScriptBlock b,
     pw.TextStyle baseStyle,
@@ -282,20 +335,20 @@ class PdfExporter {
       case BlockType.sceneHeading:
         padding = const pw.EdgeInsets.only(top: 18, bottom: 6);
         style = boldStyle;
-        displayText = text.toUpperCase();
+        displayText = _wrapAtWordBoundaries(text.toUpperCase(), 56);
         align = pw.TextAlign.left;
       case BlockType.action:
         padding = const pw.EdgeInsets.only(top: 6, bottom: 6);
         style = baseStyle;
-        displayText = text;
+        displayText = _wrapAtWordBoundaries(text, 56);
         align = pw.TextAlign.left;
       case BlockType.character:
         padding = const pw.EdgeInsets.only(
           top: 12,
           left: 2.2 * PdfPageFormat.inch,
         );
-        style = boldStyle;
-        displayText = text.toUpperCase();
+        style = baseStyle;
+        displayText = _wrapAtWordBoundaries(text.toUpperCase(), 34);
         align = pw.TextAlign.left;
       case BlockType.parenthetical:
         padding = const pw.EdgeInsets.only(
@@ -303,7 +356,8 @@ class PdfExporter {
           right: 1.5 * PdfPageFormat.inch,
         );
         style = baseStyle;
-        displayText = text.startsWith('(') ? text : '($text)';
+        final wrapped = text.startsWith('(') ? text : '($text)';
+        displayText = _wrapAtWordBoundaries(wrapped, 25);
         align = pw.TextAlign.left;
       case BlockType.dialogue:
         padding = const pw.EdgeInsets.only(
@@ -312,12 +366,12 @@ class PdfExporter {
           bottom: 4,
         );
         style = baseStyle;
-        displayText = text;
+        displayText = _wrapAtWordBoundaries(text, 33);
         align = pw.TextAlign.left;
       case BlockType.transition:
         padding = const pw.EdgeInsets.only(top: 12, bottom: 6);
-        style = boldStyle;
-        displayText = text.toUpperCase();
+        style = baseStyle;
+        displayText = _wrapAtWordBoundaries(text.toUpperCase(), 30);
         align = pw.TextAlign.right;
     }
 
