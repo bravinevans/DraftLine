@@ -1,4 +1,5 @@
 import '../widgets/draftline_logo.dart';
+import 'package:flutter/services.dart';
 import 'dart:convert';
 import 'dart:io';
 import 'package:file_selector/file_selector.dart';
@@ -2240,6 +2241,42 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
     await _loadScripts();
   }
 
+  void _showPrivacyPolicyDialog() {
+    const policyUrl = 'https://bravinevans.github.io/DraftLine/privacy.html';
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Privacy Policy'),
+        content: const SingleChildScrollView(
+          child: Text(
+            '1. Local Storage\nAll screenplays, breakdowns, beat boards, and exports stay locally on your device. DraftLine has no accounts or cloud servers.\n\n'
+            '2. Google AdMob\nOptional rewarded video ads on the free tier use Google AdMob, which may process your Android Advertising ID and ad diagnostics.\n\n'
+            '3. Google Play Billing\nThe one-time Lifetime Pro upgrade (draftline_pro_lifetime) is processed securely by Google Play Billing.\n\n'
+            '4. Contact\nbravinevans1@gmail.com\n\n'
+            'Full policy:\n$policyUrl',
+            style: TextStyle(fontSize: 13, height: 1.45),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(const ClipboardData(text: policyUrl));
+              Navigator.pop(ctx);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('Privacy Policy URL copied.')),
+              );
+            },
+            child: const Text('Copy URL'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -2281,6 +2318,11 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
             tooltip: 'Studio Intro',
             icon: const Icon(Icons.play_circle_outline, size: 20),
             onPressed: _openStudioIntro,
+          ),
+          IconButton(
+            tooltip: 'Privacy Policy',
+            icon: const Icon(Icons.privacy_tip_outlined, size: 20),
+            onPressed: _showPrivacyPolicyDialog,
           ),
           Padding(
             padding: const EdgeInsets.only(right: 12, left: 2),
