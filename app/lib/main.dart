@@ -101,13 +101,23 @@ class _DraftLineAppState extends State<DraftLineApp> {
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Not Now'),
           ),
-          OutlinedButton(
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await _monetization.unlockPro();
-            },
-            child: const Text('Preview Pro'),
-          ),
+          if (_monetization.canStartPreview)
+            OutlinedButton(
+              onPressed: () async {
+                Navigator.pop(ctx);
+                await _monetization.startPreview();
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        '5-minute one-time Pro Studio preview activated. Tap PRO PREVIEW anytime to end or upgrade.',
+                      ),
+                    ),
+                  );
+                }
+              },
+              child: const Text('Preview Pro'),
+            ),
           FilledButton(
             onPressed: () async {
               Navigator.pop(ctx);
