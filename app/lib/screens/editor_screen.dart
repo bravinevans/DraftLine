@@ -946,7 +946,14 @@ class _EditorScreenState extends State<EditorScreen> {
       }
     }
 
-    return Scaffold(
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) {
+          _debounce?.cancel();
+          unawaited(widget.onSave(_syncScriptFromBlocks()));
+        }
+      },
+      child: Scaffold(
       key: _scaffoldKey,
       backgroundColor: cs.surface,
       endDrawer: Drawer(
@@ -1101,7 +1108,8 @@ class _EditorScreenState extends State<EditorScreen> {
               } else if (val == 'smart_paste') {
                 await _showSmartPasteDialog();
               } else if (val == 'lock_scenes') {
-                if (!widget.monetization.isPro) {
+                final nextLocked = !_script.scenesLocked;
+                if (nextLocked && !widget.monetization.isPro) {
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text('Scene Locking (A/B numbering) is a DraftLine Pro feature.'),
@@ -1109,7 +1117,6 @@ class _EditorScreenState extends State<EditorScreen> {
                   );
                   return;
                 }
-                final nextLocked = !_script.scenesLocked;
                 if (nextLocked) {
                   _blocks = _normalizeBlocksForSceneLocking(
                     _blocks,
@@ -1362,6 +1369,7 @@ class _EditorScreenState extends State<EditorScreen> {
           ),
         ],
       ),
+    ),
     );
   }
 }

@@ -121,7 +121,16 @@ class _DraftLineAppState extends State<DraftLineApp> {
           FilledButton(
             onPressed: () async {
               Navigator.pop(ctx);
-              await _monetization.purchaseLifetimePro();
+              final started = await _monetization.purchaseLifetimePro();
+              if (!started && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Google Play Billing unavailable right now. Check your connection and try again.',
+                    ),
+                  ),
+                );
+              }
             },
             child: const Text('Unlock Lifetime Pro'),
           ),

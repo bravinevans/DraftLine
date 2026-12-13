@@ -28,6 +28,7 @@ class MonetizationService extends ChangeNotifier {
   bool _isLifetimePro = false;
   bool _hasUsedPreview = false;
   DateTime? _previewUntil;
+  Timer? _previewTimer;
   final List<DateTime> _adImpressionTimes = [];
   DateTime? _nextFreeExportAllowedAt;
 
@@ -132,6 +133,7 @@ class MonetizationService extends ChangeNotifier {
           final dt = DateTime.fromMillisecondsSinceEpoch(untilMs);
           if (DateTime.now().isBefore(dt)) {
             _previewUntil = dt;
+            _schedulePreviewExpiry();
           }
         }
         final rawTimes = map['adImpressionTimesMs'];
@@ -156,15 +158,36 @@ class MonetizationService extends ChangeNotifier {
     } catch (_) {}
   }
 
+  void _schedulePreviewExpiry() {
+    _previewTimer?.cancel();
+    _previewTimer = null;
+    final until = _previewUntil;
+    if (_isLifetimePro || until == null) return;
+    final remaining = until.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      _previewUntil = null;
+      return;
+    }
+    _previewTimer = Timer(remaining, () {
+      _previewUntil = null;
+      _previewTimer = null;
+      unawaited(_saveProState());
+      notifyListeners();
+    });
+  }
+
   Future<void> startPreview({Duration duration = const Duration(minutes: 5)}) async {
     if (!canStartPreview) return;
     _hasUsedPreview = true;
     _previewUntil = DateTime.now().add(duration);
+    _schedulePreviewExpiry();
     await _saveProState();
     notifyListeners();
   }
 
   Future<void> endPreview() async {
+    _previewTimer?.cancel();
+    _previewTimer = null;
     _previewUntil = null;
     await _saveProState();
     notifyListeners();
@@ -258,6 +281,8 @@ class MonetizationService extends ChangeNotifier {
   }
 
   Future<void> unlockPro() async {
+    _previewTimer?.cancel();
+    _previewTimer = null;
     _isLifetimePro = true;
     _previewUntil = null;
     _nextFreeExportAllowedAt = null;
@@ -426,6 +451,7 @@ class MonetizationService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _previewTimer?.cancel();
     _preloadedAd?.dispose();
     _purchaseSub?.cancel();
     super.dispose();

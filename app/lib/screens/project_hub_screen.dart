@@ -299,7 +299,17 @@ class _ProjectHubScreenState extends State<ProjectHubScreen> {
                     child: FilledButton.icon(
                       onPressed: () async {
                         Navigator.pop(ctx);
-                        await widget.monetization.purchaseLifetimePro();
+                        final started =
+                            await widget.monetization.purchaseLifetimePro();
+                        if (!started && mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Google Play Billing unavailable right now. Check your connection and try again.',
+                              ),
+                            ),
+                          );
+                        }
                       },
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF09090B),
